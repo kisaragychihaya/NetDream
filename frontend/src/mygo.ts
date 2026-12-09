@@ -251,8 +251,10 @@ export interface IdentityCandidate {
 
 /** IdentityInfo 是本机身份（私钥永不出 Go 侧）。 */
 export interface IdentityInfo {
-  /** "unset" | "ready" */
+  /** "unset" | "locked" | "ready" */
   status: string;
+  /** "" | "keyring" | "passphrase" | "plain" */
+  protection: string;
   id: string;
   email: string;
   fingerprint: string;
@@ -776,23 +778,36 @@ export const AppService = {
  * Every exported method here is bound to the frontend, so helpers stay unexported.
  */
 export const IdentityService = {
-  /** Candidates 是加密保存时的收件人候选：自己、持久信任、身份缓存，按指纹去重。 */
+  /**
+   * Candidates 是加密保存时的收件人候选：自己、持久信任、身份缓存，按指纹去重。
+   * 即使处于主口令锁定状态，本机公钥仍可作为加密收件人候选。
+   */
   candidates: bind<[], IdentityCandidate[]>("IdentityService.Candidates", () => []),
-  /** Get 返回当前身份；还没建立时 status 是 "unset"。 */
+  /** Get 返回当前身份；未建立时 status 是 "unset"，主口令尚未解锁时是 "locked"。 */
   get: bind<[], IdentityInfo>("IdentityService.Get", () => []),
   /**
    * ImportFromBand 从一个 .band 的 header 里导入签发者公钥：加密的 band 也能导
    * （头和身份恒为明文），但只读头、不信任、不解密。
    */
   importFromBand: bind<[], IdentityCandidate>("IdentityService.ImportFromBand", () => []),
+  /** Lock 清除内存中的主口令解锁状态；仅主口令模式支持主动锁定。 */
+  lock: bind<[], IdentityInfo>("IdentityService.Lock", () => []),
+  /**
+   * SetPassphrase 启用或修改主口令保护：当前已设主口令时必须先核对 currentPassphrase，
+   * 随后用新口令重新密封私钥，并移除系统凭证库中的旧包装密钥。
+   */
+  setPassphrase: bind<[string, string], IdentityInfo>("IdentityService.SetPassphrase", (currentPassphrase: string, newPassphrase: string) => [currentPassphrase, newPassphrase]),
   /**
    * Setup 首次运行建立身份：ed25519 签名密钥对 + X25519 密钥对。email 留空时
-   * 随机取「形容词的+名词」@主机名。已经建立过就原样返回，不重建密钥——
+   * 随机取「形容词的+名词」@主机名；passphrase 非空时用主口令加密本地私钥，
+   * 否则把包装密钥存入系统凭证库。已经建立过就原样返回，不重建密钥——
    * 换密钥等于换一个身份，别人签给旧身份的信任和加密文件会全部失效。
    */
-  setup: bind<[string], IdentityInfo>("IdentityService.Setup", (email: string) => [email]),
+  setup: bind<[string, string], IdentityInfo>("IdentityService.Setup", (email: string, passphrase: string) => [email, passphrase]),
   /** Trusted 返回持久信任列表。 */
   trusted: bind<[], TrustedIdentity[]>("IdentityService.Trusted", () => []),
+  /** Unlock 用主口令解锁本地私钥并缓存在当前进程内存中。 */
+  unlock: bind<[string], IdentityInfo>("IdentityService.Unlock", (passphrase: string) => [passphrase]),
   /**
    * Untrust 从持久信任列表里移除一个指纹，同时清掉本次进程里的「信任一次」。
    * 移除失败（文件写不了）时列表保持原样：下次读到的还是旧的一份。
@@ -800,9 +815,14 @@ export const IdentityService = {
   untrust: bind<[string], void>("IdentityService.Untrust", (fingerprint: string) => [fingerprint]),
   /**
    * Update 只改展示信息（email / id）：指纹与密钥不变，旧签名包的验证不受影响。
-   * 空串表示这一项不动。
+   * 空串表示这一项不动；密文载荷与保护方式原样保留。
    */
   update: bind<[string, string], IdentityInfo>("IdentityService.Update", (email: string, id: string) => [email, id]),
+  /**
+   * UseKeyring 将主口令（或旧版明文）保护切换回系统凭证库保护；当前已设主口令时
+   * 必须先核对 currentPassphrase。
+   */
+  useKeyring: bind<[string], IdentityInfo>("IdentityService.UseKeyring", (currentPassphrase: string) => [currentPassphrase]),
 } as const;
 
 // ---- Events ----

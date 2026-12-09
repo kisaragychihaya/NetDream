@@ -70,6 +70,8 @@ frontend/
       assertionsPanel.ts # 断言与校验侧栏
       workspaceSidebar.ts # 工作区侧栏（新建/打开/保存/另存 + 新建请求菜单 + 变量区 + 请求列表）
       closeConfirm.ts  # 通用三键确认框（未保存守卫：窗口关闭 / 新建工作区 / 打开 / 拖入）
+      firstRun.ts      # 首次运行身份窗（支持系统凭证库默认保护或可选主口令加密）
+      passphraseDialog.ts # 主口令弹窗（解锁 / 设置 / 修改口令 / 切回系统凭证库）
       scriptTrust.ts   # 脚本信任确认框（打开的 .band 带脚本时，首次执行脚本前问一次；HTTP send 与 socket connect 经 scriptGate.ts 共用）
       scriptInput.ts   # nd.input 输入框（模态 + 队列：多个脚本同时等输入时逐个弹；确认把值递回脚本，取消让脚本吃到可 catch 的错）
   src/mygo.ts          # `mygo generate` 生成，禁止手改
@@ -650,7 +652,17 @@ requests/<id>.json      # 每个已保存请求 / Markdown 文档一个文件，
 #### 身份与信任
 
 应用持有**一组身份密钥**（backend/identity.go）：ed25519 签名密钥对 + X25519(ECDH)
-密钥对，首次运行生成，存 `os.UserConfigDir()/NetDream/identity.json`（0600）；
+密钥对，首次运行生成，存 `os.UserConfigDir()/NetDream/identity.json`（0600）。
+**本地私钥加密保护（v2 `identity.json`）**：私钥不再明文存盘，而是经 AES-256-GCM
+密封在 `sealedPriv`（AAD 绑定公钥）中，按 `protection` 分两种方式保存包装密钥（KEK）：
+
+- `keyring`（默认）：32 字节随机 KEK 存入系统凭证库（`mygo.Secrets.Service("com.example.netdream")`——
+  Windows Credential Manager DPAPI / macOS Login Keychain / Linux Secret Service）；
+- `passphrase`（主口令模式，也是无系统凭证库环境的兜底）：主口令经 PBKDF2-HMAC-SHA256
+  （600,000 轮 + 16B 随机盐）派生 32 字节 KEK，仅在解锁期间将解密后的私钥缓存在进程内存中。
+- 旧版 v1 明文 `identity.json` 首次读取时自动升级为 v2 `keyring` 保护并抹去盘上明文私钥
+  （若当前系统不支持凭证库则保持 `plain` 并在设置页提示设置主口令）。
+
 `trusted.json`（同目录）存持久信任列表（含全公钥，为加密收件人准备），另有进程内
 `trustedOnce` map 承载「信任一次」。每次成功载入或导入 band 都把签发者身份记入
 `identities.json` 缓存（去重按指纹，上限 200 条），供加密保存的收件人选择。
@@ -729,11 +741,15 @@ keys[]（能解密就必然能原样再加密，收件人不变；noncePrefix �
 
 绑定 `IdentityService`（backend/identity.go）：
 
-- `Get() IdentityInfo` — 当前身份；`status: "unset" | "ready"`（unset = 首次运行还没建）。
-- `Setup(email string) (IdentityInfo, error)` — 首次运行创建：ed25519 + X25519 各一对；
-  email 为空则随机「形容词+名词@主机名」。生成毫秒级，直接同步做。
-- `Update(email, id string) (IdentityInfo, error)` — 改展示信息；指纹与密钥不变。
-- `Candidates() []IdentityCandidate` — 加密保存收件人候选 = 自己 + trusted + 身份缓存。
+- `Get() (IdentityInfo, error)` — 当前身份；`status: "unset" | "locked" | "ready"`，`protection: "" | "keyring" | "passphrase" | "plain"`（locked 仍返回公开展示信息与指纹）。
+- `Setup(email, passphrase string) (IdentityInfo, error)` — 首次运行创建：ed25519 + X25519 各一对；
+  email 为空则随机「形容词+名词@主机名」；passphrase 非空用主口令加密私钥，空串用系统凭证库保护。
+- `Update(email, id string) (IdentityInfo, error)` — 改展示信息；指纹与密钥不变，密文封套原样保留。
+- `Unlock(passphrase string) (IdentityInfo, error)` — 用主口令解锁私钥并缓存在内存。
+- `Lock() (IdentityInfo, error)` — 清除内存中的主口令解锁状态（仅主口令模式可用）。
+- `SetPassphrase(currentPassphrase, newPassphrase string) (IdentityInfo, error)` — 启用或修改主口令保护，并删除系统凭证库中的旧 KEK。
+- `UseKeyring(currentPassphrase string) (IdentityInfo, error)` — 验证当前主口令后切回系统凭证库保护。
+- `Candidates() []IdentityCandidate` — 加密保存收件人候选 = 自己 + trusted + 身份缓存（locked 时本机公钥仍可作候选）。
 - `ImportFromBand() (IdentityCandidate, error)` — 弹 .band 对话框，读其 header 的
   identity（加密 band 也可读），同时写入身份缓存；取消返回空。
 - `Trusted() []TrustedIdentity` / `Untrust(fingerprint string)` — 信任列表查看/移除。
@@ -857,7 +873,8 @@ type SaveOptions struct {
 
 // IdentityInfo 是本机身份（私钥永不出 Go 侧）。
 type IdentityInfo struct {
-	Status      string `json:"status"` // "unset" | "ready"
+	Status      string `json:"status"`     // "unset" | "locked" | "ready"
+	Protection  string `json:"protection"` // "" | "keyring" | "passphrase" | "plain"
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	Fingerprint string `json:"fingerprint"`
@@ -1251,17 +1268,21 @@ export function runAssertions(rules: AssertionRule[], res: APIResponse): Asserti
   新建工作区（「保存 / 取消保存 / 取消新建」）、打开 .band、拖入 .band
   （后三个走 main.ts `guardUnsaved`，**文件选定/读取成功后才弹框**；保存成功才继续，
   saveAs 取消则留在应用）。Esc / 点遮罩 = 取消；保存中三键禁用。
-- 身份（`components/firstRun.ts`、`components/settings.ts`）：启动时
+- 身份（`components/firstRun.ts`、`components/passphraseDialog.ts`、`components/settings.ts`）：启动时
   `IdentityService.get()`，`status === "unset"` 弹首次运行窗（说明 + 邮箱输入 +
-  「跳过」/「确定」；跳过 = `setup("")` 由后端生成随机「形容词名词@主机名」）。
+  可选「使用主口令加密本地私钥」+「跳过」/「确定」；跳过 = `setup("", passphrase)`
+  由后端生成随机「形容词名词@主机名」；若当前平台无可用系统凭证库则自动展开主口令输入）。
   该窗**不可绕过**：不注册 Esc、点遮罩也不关，二选一都会真的建立身份；失败留在框内
-  显示。已有身份永不弹。设置页「身份」分区：邮箱/ID 可编辑（各一个「保存」→
-  `update(email, id)`，空串 = 该项不动）、指纹前 16 位、ed25519/ecdh 只读公钥 +
-  「复制」（`navigator.clipboard`，失败退回选中文本）、信任公钥列表（id/email/指纹
-  前 8 位 + 「移除」→ `untrust`，空列表给空态文案）。进页与打开设置各重取一次身份，
+  显示。`status === "locked"` 时启动即弹主口令解锁窗（可点「稍后解锁」，保存或打开加密
+  工作区前按需再询问解锁）。设置页「身份」分区：邮箱/ID 可编辑（锁定态只读，各一个
+  「保存」→ `update(email, id)`，空串 = 该项不动）、指纹前 16 位、ed25519/ecdh
+  只读公钥 +「复制」（`navigator.clipboard`，失败退回选中文本）、**私钥保护**状态与切换
+  （「解锁…」「立即锁定」「设置主口令…」「修改主口令…」「改回系统凭证库…」）、信任公钥列表
+  （id/email/指纹前 8 位 + 「移除」→ `untrust`，空列表给空态文案）。进页与打开设置各重取一次身份，
   取到的身份缓存在 state.ts（`getCachedIdentity` / `setCachedIdentity`）。
-- 新组件文件：`components/firstRun.ts`（首次运行身份窗）、`components/bandTrust.ts`
-  （打开时的签名者信任窗）、`components/saveDialog.ts`（保存选项：加密 + 收件人）。
+- 新组件文件：`components/firstRun.ts`（首次运行身份窗）、`components/passphraseDialog.ts`
+  （主口令解锁与保护切换弹窗）、`components/bandTrust.ts`（打开时的签名者信任窗）、
+  `components/saveDialog.ts`（保存选项：加密 + 收件人）。
 - **脚本信任边界**（不可信 .band 的预脚本能外带数据）：打开的 .band 里的预脚本能读
   `nd.vars`、请求头、请求体，改写 URL/请求，再由后端附上 Basic/Bearer 发出——一份
   文件就足以把变量里的凭据送到任意地址（连接脚本的预连接钩子同理能改写连接地址）。

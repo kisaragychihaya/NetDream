@@ -12,6 +12,7 @@ import { mountGrpcMethods } from "./components/grpcMethods";
 import { mountGrpcPanel } from "./components/grpcPanel";
 import { mountKVTable } from "./components/kvTable";
 import { mountMarkdownEditor } from "./components/markdownEditor";
+import { mountPassphraseDialog } from "./components/passphraseDialog";
 import { mountResponseView } from "./components/responseView";
 import { mountSaveDialog } from "./components/saveDialog";
 import { mountScriptEditor } from "./components/scriptEditor";
@@ -444,6 +445,19 @@ const firstRunDialog = mountFirstRunDialog({
   ready: (identity) => setCachedIdentity(identity),
 });
 
+// 主口令弹窗：解锁、设置、修改口令与切回系统凭证库共用。
+const passphraseDialog = mountPassphraseDialog();
+
+async function ensureIdentityUnlocked(): Promise<boolean> {
+  const current = await IdentityService.get();
+  setCachedIdentity(current.status === "unset" ? null : current);
+  if (current.status !== "locked") return true;
+  const unlocked = await passphraseDialog.unlock(current);
+  if (unlocked === null) return false;
+  setCachedIdentity(unlocked);
+  return true;
+}
+
 // 打开的 v2 .band 由未知身份签名时，后端只解到 header 就挂起等用户答复：
 // 「信任一次 / 信任公钥」走 resolveTrust 拿回 WorkspaceFile，「取消」走
 // dismissTrust 丢弃挂起的读盘（不加载）。
@@ -498,6 +512,20 @@ async function openWorkspace(): Promise<void> {
   try {
     handleOpenResult(await WorkspaceService.open());
   } catch (error) {
+    try {
+      const current = await IdentityService.get();
+      setCachedIdentity(current.status === "unset" ? null : current);
+      if (current.status === "locked") {
+        const unlocked = await passphraseDialog.unlock(current);
+        if (unlocked !== null) {
+          setCachedIdentity(unlocked);
+          handleOpenResult(await WorkspaceService.open());
+          return;
+        }
+      }
+    } catch {
+      // 回查身份失败时保留原始打开报错。
+    }
     reportWorkspaceError(error);
   }
 }
@@ -526,6 +554,20 @@ async function openDroppedWorkspace(paths: string[]): Promise<void> {
   try {
     handleOpenResult(await WorkspaceService.openPath(path));
   } catch (error) {
+    try {
+      const current = await IdentityService.get();
+      setCachedIdentity(current.status === "unset" ? null : current);
+      if (current.status === "locked") {
+        const unlocked = await passphraseDialog.unlock(current);
+        if (unlocked !== null) {
+          setCachedIdentity(unlocked);
+          handleOpenResult(await WorkspaceService.openPath(path));
+          return;
+        }
+      }
+    } catch {
+      // 回查身份失败时保留原始打开报错。
+    }
     reportWorkspaceError(error);
   }
 }
@@ -549,6 +591,8 @@ async function performSave(forceSaveAs: boolean): Promise<boolean> {
   const generation = getWorkspaceGeneration();
   const revision = getWorkspaceRevision();
   try {
+    // 设了主口令且尚未解锁时先解锁，才能在保存时给工作区签名。
+    if (!(await ensureIdentityUnlocked())) return false;
     // 有 path 直接用；没有（或用户点了「另存为」）先挑位置。AskSavePath 只挑位置，
     // 加密与否在后面的保存选项弹窗里定。
     const current = getWorkspace().path;
@@ -969,7 +1013,7 @@ try {
   // 非 MyGo 环境：跳过原生拖放订阅。
 }
 
-const settingsDialog = mountSettings();
+const settingsDialog = mountSettings(passphraseDialog);
 
 // nd.input 的输入框：脚本阻塞等回答，确认/取消都经 ScriptService 递回后端；
 // 投递失败只说明那次运行已经结束（取消/超时），回答无处可去，吞掉即可。
@@ -1048,14 +1092,23 @@ if (isMyGo()) {
   events.scriptInputRequested.on((request) => scriptInputDialog.enqueue(request));
   events.scriptInputRetracted.on((id) => scriptInputDialog.retract(id));
 
-  // 首次运行：本机还没有身份时先问一次（一次性，不可绕过）。取身份只是读一个
-  // 本地文件，失败不阻塞界面——需要身份的功能自己会再报错。
+  // 首次运行：本机还没有身份时先问一次（一次性，不可绕过）；若启用了主口令且
+  // 尚未解锁则提示解锁（点「稍后解锁」不阻塞普通浏览）。
   void IdentityService.get()
     .then((identity) => {
-      setCachedIdentity(identity.status === "ready" ? identity : null);
-      if (identity.status === "unset") firstRunDialog.open();
+      setCachedIdentity(identity.status === "unset" ? null : identity);
+      if (identity.status === "unset") {
+        firstRunDialog.open();
+        return;
+      }
+      if (identity.status === "locked") {
+        void passphraseDialog.unlock(identity).then((unlocked) => {
+          if (unlocked !== null) setCachedIdentity(unlocked);
+        });
+      }
     })
-    .catch(() => {
-      // 读不到身份（配置目录不可写等）：留给设置页与保存弹窗各自报错。
+    .catch((error) => {
+      // 读不到身份（凭证库密钥缺失或配置损坏等）：记录错误条，不阻断界面。
+      reportWorkspaceError(error);
     });
 }

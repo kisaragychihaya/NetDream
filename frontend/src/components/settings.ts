@@ -21,6 +21,7 @@ import {
 import { AppService, IdentityService, type IdentityInfo, type TrustedIdentity } from "../mygo";
 import { getCachedIdentity, setCachedIdentity } from "../state";
 import { THEME_MODES, getThemeMode, onThemeChange, setThemeMode, type ThemeMode } from "../theme";
+import type { PassphraseDialog } from "./passphraseDialog";
 
 const GITHUB_URL = "https://github.com/kisaragychihaya/NetDream";
 
@@ -79,7 +80,7 @@ export interface SettingsDialog {
   open: () => void;
 }
 
-export function mountSettings(): SettingsDialog {
+export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialog {
   const overlay = document.createElement("div");
   overlay.className = "settings-overlay";
   overlay.hidden = true;
@@ -267,6 +268,26 @@ export function mountSettings(): SettingsDialog {
   const ed25519Input = addKeyRow("settings.identity.ed25519");
   const ecdhInput = addKeyRow("settings.identity.ecdh");
 
+  const protectionRow = addMetaRow("settings.identity.protection");
+  const protectionStatus = document.createElement("div");
+  protectionStatus.className = "identity-protection-status";
+  const protectionActions = document.createElement("div");
+  protectionActions.className = "identity-protection-actions";
+
+  const makeProtectionButton = (): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "identity-btn";
+    protectionActions.append(button);
+    return button;
+  };
+  const unlockButton = makeProtectionButton();
+  const lockButton = makeProtectionButton();
+  const setPassphraseButton = makeProtectionButton();
+  const changePassphraseButton = makeProtectionButton();
+  const useKeyringButton = makeProtectionButton();
+  protectionRow.append(protectionStatus, protectionActions);
+
   const identityError = document.createElement("p");
   identityError.className = "identity-error";
   identityError.hidden = true;
@@ -296,9 +317,25 @@ export function mountSettings(): SettingsDialog {
     identityError.textContent = message ?? "";
   };
 
+  const protectionLabel = (info: IdentityInfo | null): string => {
+    if (info === null || info.status === "unset") return t("settings.identity.protectionUnset");
+    if (info.protection === "keyring") return t("settings.identity.protectionKeyring");
+    if (info.protection === "passphrase") {
+      return info.status === "locked"
+        ? t("settings.identity.protectionPassphraseLocked")
+        : t("settings.identity.protectionPassphraseReady");
+    }
+    if (info.protection === "plain") return t("settings.identity.protectionPlain");
+    return info.protection;
+  };
+
   const renderIdentity = (): void => {
-    const ready = identity !== null;
-    // 还没建立身份：输入框留空且不可编辑，需要的话从首次运行窗里建立。
+    const exists = identity !== null && identity.status !== "unset";
+    const ready = identity !== null && identity.status === "ready";
+    const locked = identity !== null && identity.status === "locked";
+    const protection = identity?.protection ?? "";
+
+    // 还没建立身份：输入框留空且不可编辑；已锁定：展示公开信息但禁止修改。
     emailInput.value = identity?.email ?? "";
     idInput.value = identity?.id ?? "";
     ed25519Input.value = identity?.ed25519 ?? "";
@@ -308,7 +345,22 @@ export function mountSettings(): SettingsDialog {
     for (const button of [emailSave, idSave]) button.disabled = !ready;
     emailInput.disabled = !ready;
     idInput.disabled = !ready;
-    for (const button of copyButtons) button.disabled = !ready;
+    for (const button of copyButtons) button.disabled = !exists;
+
+    protectionStatus.textContent = protectionLabel(identity);
+    protectionStatus.classList.toggle("warning", protection === "plain" || locked);
+    unlockButton.textContent = t("settings.identity.unlockAction");
+    lockButton.textContent = t("settings.identity.lockAction");
+    setPassphraseButton.textContent = t("settings.identity.setPassphraseAction");
+    changePassphraseButton.textContent = t("settings.identity.changePassphraseAction");
+    useKeyringButton.textContent = t("settings.identity.useKeyringAction");
+
+    unlockButton.hidden = !locked;
+    lockButton.hidden = !(ready && protection === "passphrase");
+    setPassphraseButton.hidden = !(exists && protection !== "passphrase");
+    changePassphraseButton.hidden = !(exists && protection === "passphrase");
+    useKeyringButton.hidden = !(exists && protection === "passphrase");
+    protectionActions.hidden = !exists;
   };
 
   const renderTrusted = (): void => {
@@ -368,7 +420,7 @@ export function mountSettings(): SettingsDialog {
     void (async () => {
       try {
         const next = await IdentityService.get();
-        identity = next.status === "ready" ? next : null;
+        identity = next.status === "unset" ? null : next;
         setCachedIdentity(identity);
         showIdentityError(null);
       } catch (cause) {
@@ -395,7 +447,7 @@ export function mountSettings(): SettingsDialog {
     void (async () => {
       try {
         const next = await IdentityService.update(email, id);
-        identity = next.status === "ready" ? next : null;
+        identity = next.status === "unset" ? null : next;
         setCachedIdentity(identity);
         showIdentityError(null);
       } catch (cause) {
@@ -416,6 +468,40 @@ export function mountSettings(): SettingsDialog {
     if (event.key !== "Enter") return;
     event.preventDefault();
     saveField("id", idSave);
+  });
+
+  const applyIdentityUpdate = (next: IdentityInfo | null): void => {
+    if (next === null) return;
+    identity = next.status === "unset" ? null : next;
+    setCachedIdentity(identity);
+    showIdentityError(null);
+    renderIdentity();
+  };
+
+  unlockButton.addEventListener("click", () => {
+    if (identity === null) return;
+    void passphraseDialog.unlock(identity).then(applyIdentityUpdate);
+  });
+  lockButton.addEventListener("click", () => {
+    lockButton.disabled = true;
+    void (async () => {
+      try {
+        applyIdentityUpdate(await IdentityService.lock());
+      } catch (cause) {
+        showIdentityError(t("settings.identity.lockFailed", { error: messageOf(cause) }));
+      } finally {
+        lockButton.disabled = false;
+      }
+    })();
+  });
+  setPassphraseButton.addEventListener("click", () => {
+    void passphraseDialog.setPassphrase().then(applyIdentityUpdate);
+  });
+  changePassphraseButton.addEventListener("click", () => {
+    void passphraseDialog.changePassphrase().then(applyIdentityUpdate);
+  });
+  useKeyringButton.addEventListener("click", () => {
+    void passphraseDialog.useKeyring().then(applyIdentityUpdate);
   });
 
   renderIdentity();
@@ -532,6 +618,7 @@ export function mountSettings(): SettingsDialog {
   onLangChange(() => {
     fillLangOptions();
     fillThemeOptions();
+    renderIdentity();
     renderTrusted();
     // 公钥的「复制」按钮文案不在 data-i18n 标注里（点一下会临时变成「已复制」），
     // 这里按当前语言复原一次。

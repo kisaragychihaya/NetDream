@@ -429,7 +429,8 @@ type SaveOptions struct {
 
 // IdentityInfo 是本机身份（私钥永不出 Go 侧）。
 type IdentityInfo struct {
-	Status      string `json:"status"` // "unset" | "ready"
+	Status      string `json:"status"`     // "unset" | "locked" | "ready"
+	Protection  string `json:"protection"` // "" | "keyring" | "passphrase" | "plain"
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	Fingerprint string `json:"fingerprint"`

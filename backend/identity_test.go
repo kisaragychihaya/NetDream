@@ -1,25 +1,108 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
-// useTempConfig 把身份数据的根目录换成一个临时目录：Windows 上 os.UserConfigDir
-// 看 %APPDATA%，类 Unix 上看 XDG_CONFIG_HOME，两个都设上才跨平台隔离得干净。
+// fakeSecretStore 是内存版凭证库假实现，隔离测试与宿主机真实 Credential Manager / Keychain。
+type fakeSecretStore struct {
+	mu      sync.Mutex
+	secrets map[string][]byte
+	getErr  error
+	setErr  error
+	delErr  error
+}
+
+func newFakeSecretStore() *fakeSecretStore {
+	return &fakeSecretStore{secrets: map[string][]byte{}}
+}
+
+func (s *fakeSecretStore) Get(key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	v, ok := s.secrets[key]
+	if !ok {
+		return nil, mygo.ErrSecretNotFound
+	}
+	return bytes.Clone(v), nil
+}
+
+func (s *fakeSecretStore) Set(key string, value []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.secrets[key] = bytes.Clone(value)
+	return nil
+}
+
+func (s *fakeSecretStore) Delete(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.delErr != nil {
+		return s.delErr
+	}
+	delete(s.secrets, key)
+	return nil
+}
+
+func (s *fakeSecretStore) has(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.secrets[key]
+	return ok
+}
+
+func clearIdentitySessionCache() {
+	identityMu.Lock()
+	defer identityMu.Unlock()
+	clearUnlockedCacheLocked()
+}
+
+// useTempConfig 把身份数据的根目录换成一个临时目录，并安装隔离的内存凭证库。
+// Windows 上 os.UserConfigDir 看 %APPDATA%，类 Unix 上看 XDG_CONFIG_HOME，两个都设上才跨平台隔离得干净。
 func useTempConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+
+	prev := activeSecretStore
+	store := newFakeSecretStore()
+	activeSecretStore = store
+	clearIdentitySessionCache()
+	t.Cleanup(func() {
+		clearIdentitySessionCache()
+		activeSecretStore = prev
+	})
 	return dir
+}
+
+func useFakeSecretStore(t *testing.T) *fakeSecretStore {
+	t.Helper()
+	store, ok := activeSecretStore.(*fakeSecretStore)
+	if !ok {
+		t.Fatalf("expected fakeSecretStore after useTempConfig")
+	}
+	return store
 }
 
 // newTestIdentity 造一个只在内存里的身份，测试里当「别人」用。
@@ -59,16 +142,16 @@ func TestIdentitySetupCreatesKeys(t *testing.T) {
 	useTempConfig(t)
 	service := IdentityService{}
 
-	if got := service.Get(); got.Status != "unset" {
-		t.Fatalf("第一次 Get() = %#v, want status unset", got)
+	if got, err := service.Get(); err != nil || got.Status != "unset" {
+		t.Fatalf("第一次 Get() = %#v, %v, want status unset", got, err)
 	}
 
-	info, err := service.Setup("")
+	info, err := service.Setup("", "")
 	if err != nil {
 		t.Fatalf("Setup failed: %v", err)
 	}
-	if info.Status != "ready" {
-		t.Fatalf("status = %q, want ready", info.Status)
+	if info.Status != "ready" || info.Protection != identityProtectionKeyring {
+		t.Fatalf("status/protection = %q/%q, want ready/keyring", info.Status, info.Protection)
 	}
 	if info.ID == "" || info.Email == "" {
 		t.Fatalf("id/email = %q/%q, want both set", info.ID, info.Email)
@@ -92,16 +175,33 @@ func TestIdentitySetupCreatesKeys(t *testing.T) {
 		t.Fatalf("ecdh 公钥 = %q (%v), want 32 字节的 base64", info.ECDH, err)
 	}
 
-	// 私钥落盘在配置目录下，重启后还能读回同一套密钥。
+	// 盘上 identity.json 必须是 v2 密文形态：不能残留明文私钥，KEK 存在凭证库里。
+	rawBody, err := os.ReadFile(filepath.Join(mustStoreDir(t), identityFileName))
+	if err != nil {
+		t.Fatalf("identity.json 没写出来：%v", err)
+	}
+	var disk identityFile
+	if err := json.Unmarshal(rawBody, &disk); err != nil {
+		t.Fatalf("解析 identity.json 失败：%v", err)
+	}
+	if disk.Version != identityFileVersion || disk.Protection != identityProtectionKeyring {
+		t.Fatalf("disk version/protection = %d/%q, want %d/keyring", disk.Version, disk.Protection, identityFileVersion)
+	}
+	if disk.Ed25519Priv != "" || disk.ECDHPriv != "" || disk.SealedPriv == "" {
+		t.Fatalf("identity.json 含明文私钥或缺少密文：edPriv=%q ecdhPriv=%q sealed=%q", disk.Ed25519Priv, disk.ECDHPriv, disk.SealedPriv)
+	}
+	if !useFakeSecretStore(t).has(secretKeyFor(info.Fingerprint)) {
+		t.Fatalf("系统凭证库里没有写入 KEK")
+	}
+
+	// 清掉进程内存缓存模拟重启：经凭证库能重新解出同一套密钥。
+	clearIdentitySessionCache()
 	local, err := loadLocalIdentity()
 	if err != nil || local == nil {
 		t.Fatalf("loadLocalIdentity = %v, %v; want the identity Setup just made", local, err)
 	}
 	if local.fingerprint() != info.Fingerprint {
 		t.Fatalf("重载的指纹 = %q, want %q", local.fingerprint(), info.Fingerprint)
-	}
-	if _, err := os.Stat(filepath.Join(mustStoreDir(t), identityFileName)); err != nil {
-		t.Fatalf("identity.json 没写出来：%v", err)
 	}
 }
 
@@ -119,11 +219,11 @@ func TestIdentitySetupKeepsExistingKeys(t *testing.T) {
 	useTempConfig(t)
 	service := IdentityService{}
 
-	first, err := service.Setup("first@example.com")
+	first, err := service.Setup("first@example.com", "")
 	if err != nil {
 		t.Fatalf("第一次 Setup failed: %v", err)
 	}
-	second, err := service.Setup("second@example.com")
+	second, err := service.Setup("second@example.com", "")
 	if err != nil {
 		t.Fatalf("第二次 Setup failed: %v", err)
 	}
@@ -139,7 +239,7 @@ func TestIdentitySetupKeepsExistingKeys(t *testing.T) {
 func TestIdentityUpdateKeepsKeys(t *testing.T) {
 	useTempConfig(t)
 	service := IdentityService{}
-	before, err := service.Setup("old@example.com")
+	before, err := service.Setup("old@example.com", "")
 	if err != nil {
 		t.Fatalf("Setup failed: %v", err)
 	}
@@ -239,7 +339,7 @@ func TestIdentityCacheLimitAndDedupe(t *testing.T) {
 func TestCandidatesCombineSources(t *testing.T) {
 	useTempConfig(t)
 	service := IdentityService{}
-	if _, err := service.Setup("me@example.com"); err != nil {
+	if _, err := service.Setup("me@example.com", ""); err != nil {
 		t.Fatalf("Setup failed: %v", err)
 	}
 	trusted := newTestIdentity(t, "trusted@example.com")
@@ -267,5 +367,340 @@ func TestCandidatesCombineSources(t *testing.T) {
 	}
 	if len(candidates) != 3 {
 		t.Fatalf("candidates = %#v, want 3 rows", candidates)
+	}
+}
+
+// 凭证库里的 KEK 丢失时必须 fail closed 报错，绝不能假装 unset 覆盖旧身份。
+func TestIdentityKeyringMissingFailsClosed(t *testing.T) {
+	useTempConfig(t)
+	service := IdentityService{}
+
+	info, err := service.Setup("me@example.com", "")
+	if err != nil {
+		t.Fatalf("Setup failed: %v", err)
+	}
+	store := useFakeSecretStore(t)
+	_ = store.Delete(secretKeyFor(info.Fingerprint))
+	clearIdentitySessionCache()
+
+	if got, err := service.Get(); err == nil {
+		t.Fatalf("Get() succeeded with %#v after keyring KEK vanished, want error", got)
+	}
+	if _, err := loadLocalIdentity(); err == nil {
+		t.Fatalf("loadLocalIdentity succeeded after keyring KEK vanished, want error")
+	}
+	if _, err := service.Setup("new@example.com", ""); err == nil {
+		t.Fatalf("Setup overwrote identity when keyring KEK was missing, want error")
+	}
+}
+
+// 篡改密文或替换顶层公钥（破坏 AAD 绑定）都必须拒绝解密。
+func TestIdentitySealedTamperAndPublicKeySwapRejected(t *testing.T) {
+	useTempConfig(t)
+	service := IdentityService{}
+
+	if _, err := service.Setup("me@example.com", ""); err != nil {
+		t.Fatalf("Setup failed: %v", err)
+	}
+	path := filepath.Join(mustStoreDir(t), identityFileName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk identityFile
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 篡改 sealedPriv 中最后一个字节。
+	sealedBytes, err := base64.StdEncoding.DecodeString(disk.SealedPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedBytes[len(sealedBytes)-1] ^= 0xff
+	tampered := disk
+	tampered.SealedPriv = base64.StdEncoding.EncodeToString(sealedBytes)
+	body, _ := json.Marshal(tampered)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentitySessionCache()
+	if _, err := loadLocalIdentity(); err == nil {
+		t.Fatalf("tampered sealedPriv decrypted, want error")
+	}
+
+	// 2. 换掉外部 Ed25519Pub（即使 KEK 存在，AAD 不匹配也必须拒绝）。
+	other := newTestIdentity(t, "other@example.com")
+	swapped := disk
+	swapped.Ed25519Pub = base64.StdEncoding.EncodeToString(other.Ed25519Pub)
+	body, _ = json.Marshal(swapped)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentitySessionCache()
+	if _, err := loadLocalIdentity(); err == nil {
+		t.Fatalf("public key swap bypassed AAD check, want error")
+	}
+}
+
+// 旧版 v1 明文 identity.json 在首次读取时自动迁移到 v2 系统凭证库保护，并抹去盘上明文私钥。
+func TestIdentityMigratesLegacyV1ToKeyring(t *testing.T) {
+	useTempConfig(t)
+	legacy := newTestIdentity(t, "legacy@example.com")
+	v1 := identityFile{
+		Version:     1,
+		ID:          legacy.ID,
+		Email:       legacy.Email,
+		Ed25519Priv: base64.StdEncoding.EncodeToString(legacy.Ed25519Priv),
+		Ed25519Pub:  base64.StdEncoding.EncodeToString(legacy.Ed25519Pub),
+		ECDHPriv:    base64.StdEncoding.EncodeToString(legacy.ECDHPriv.Bytes()),
+		ECDHPub:     base64.StdEncoding.EncodeToString(legacy.ECDHPub.Bytes()),
+		CreatedAt:   legacy.CreatedAt,
+	}
+	if err := writeStoreFileLocked(identityFileName, v1); err != nil {
+		t.Fatalf("write v1 failed: %v", err)
+	}
+
+	service := IdentityService{}
+	got, err := service.Get()
+	if err != nil {
+		t.Fatalf("Get() on v1 failed: %v", err)
+	}
+	if got.Status != "ready" || got.Protection != identityProtectionKeyring || got.Fingerprint != legacy.fingerprint() {
+		t.Fatalf("migrated info = %#v, want ready/keyring with fingerprint %q", got, legacy.fingerprint())
+	}
+
+	body, err := os.ReadFile(filepath.Join(mustStoreDir(t), identityFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk identityFile
+	if err := json.Unmarshal(body, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if disk.Version != identityFileVersion || disk.Protection != identityProtectionKeyring {
+		t.Fatalf("on-disk version/protection = %d/%q, want %d/keyring", disk.Version, disk.Protection, identityFileVersion)
+	}
+	if disk.Ed25519Priv != "" || disk.ECDHPriv != "" || disk.SealedPriv == "" {
+		t.Fatalf("plaintext private keys remained after migration: %#v", disk)
+	}
+	if !useFakeSecretStore(t).has(secretKeyFor(legacy.fingerprint())) {
+		t.Fatalf("KEK missing from keyring after v1 migration")
+	}
+
+	// Update 触发 v1 迁移路径也应保持 v2 密封格式，不能把 v1 字段写回去。
+	clearIdentitySessionCache()
+	if err := writeStoreFileLocked(identityFileName, v1); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := service.Update("updated@example.com", "新ID")
+	if err != nil {
+		t.Fatalf("Update on v1 failed: %v", err)
+	}
+	if updated.Protection != identityProtectionKeyring || updated.Email != "updated@example.com" {
+		t.Fatalf("updated = %#v", updated)
+	}
+	body, _ = os.ReadFile(filepath.Join(mustStoreDir(t), identityFileName))
+	var afterUpdate identityFile
+	if err := json.Unmarshal(body, &afterUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if afterUpdate.Version != identityFileVersion || afterUpdate.Ed25519Priv != "" || afterUpdate.ECDHPriv != "" {
+		t.Fatalf("Update reverted migrated identity back to plaintext: %#v", afterUpdate)
+	}
+}
+
+// 无系统凭证库环境（ErrUnsupported）：新建身份拒绝落盘明文并提示设主口令；设主口令可正常创建。
+func TestIdentitySetupWithoutKeyringRequiresPassphrase(t *testing.T) {
+	useTempConfig(t)
+	store := useFakeSecretStore(t)
+	store.setErr = errors.ErrUnsupported
+
+	service := IdentityService{}
+	if _, err := service.Setup("linux@example.com", ""); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("Setup without keyring returned %v, want errors.ErrUnsupported", err)
+	}
+	if _, err := os.Stat(filepath.Join(mustStoreDir(t), identityFileName)); !os.IsNotExist(err) {
+		t.Fatalf("identity.json should not exist after failed Setup, stat err=%v", err)
+	}
+
+	info, err := service.Setup("linux@example.com", "pass-without-keyring")
+	if err != nil {
+		t.Fatalf("Setup with passphrase failed: %v", err)
+	}
+	if info.Status != "ready" || info.Protection != identityProtectionPassphrase {
+		t.Fatalf("info = %#v, want ready/passphrase", info)
+	}
+}
+
+// 主口令全生命周期：Setup -> 重启变 locked（公钥与候选仍可用）-> 错口令拒 -> 解锁 -> Update -> Lock。
+func TestIdentityPassphraseLifecycleAndLock(t *testing.T) {
+	useTempConfig(t)
+	service := IdentityService{}
+
+	created, err := service.Setup("secret@example.com", "correct horse battery staple")
+	if err != nil {
+		t.Fatalf("Setup with passphrase failed: %v", err)
+	}
+	if created.Status != "ready" || created.Protection != identityProtectionPassphrase {
+		t.Fatalf("created = %#v, want ready/passphrase", created)
+	}
+	if useFakeSecretStore(t).has(secretKeyFor(created.Fingerprint)) {
+		t.Fatalf("passphrase-protected identity must not write KEK to keyring")
+	}
+
+	// 模拟重启：内存中私钥清空，应变为 locked，但公钥展示、指纹与收件人候选仍可用。
+	clearIdentitySessionCache()
+	locked, err := service.Get()
+	if err != nil {
+		t.Fatalf("Get while locked failed: %v", err)
+	}
+	if locked.Status != "locked" || locked.Protection != identityProtectionPassphrase || locked.Fingerprint != created.Fingerprint || locked.ECDH != created.ECDH {
+		t.Fatalf("locked info = %#v, want locked with same public metadata", locked)
+	}
+	if got := ownIdentityFingerprint(); got != created.Fingerprint {
+		t.Fatalf("ownIdentityFingerprint while locked = %q, want %q", got, created.Fingerprint)
+	}
+	if cands := service.Candidates(); len(cands) != 1 || cands[0].Fingerprint != created.Fingerprint {
+		t.Fatalf("Candidates while locked = %#v, want self candidate", cands)
+	}
+	if _, err := loadLocalIdentity(); !errors.Is(err, errIdentityLocked) {
+		t.Fatalf("loadLocalIdentity while locked = %v, want errIdentityLocked", err)
+	}
+
+	// 错口令不能解锁。
+	if _, err := service.Unlock("wrong-passphrase"); err == nil {
+		t.Fatalf("Unlock with wrong passphrase succeeded")
+	}
+	if still, _ := service.Get(); still.Status != "locked" {
+		t.Fatalf("status after failed unlock = %q, want locked", still.Status)
+	}
+
+	// 正确口令解锁后可改名并保留原密码封套。
+	unlocked, err := service.Unlock("correct horse battery staple")
+	if err != nil || unlocked.Status != "ready" {
+		t.Fatalf("Unlock failed: %#v, %v", unlocked, err)
+	}
+	updated, err := service.Update("renamed@example.com", "代号")
+	if err != nil || updated.Email != "renamed@example.com" || updated.Protection != identityProtectionPassphrase {
+		t.Fatalf("Update while unlocked = %#v, %v", updated, err)
+	}
+
+	// 手动锁定立即清除内存私钥；再次重启后仍可用原口令解锁并看到新展示名。
+	afterLock, err := service.Lock()
+	if err != nil || afterLock.Status != "locked" {
+		t.Fatalf("Lock = %#v, %v", afterLock, err)
+	}
+	if _, err := loadLocalIdentity(); !errors.Is(err, errIdentityLocked) {
+		t.Fatalf("loadLocalIdentity after Lock = %v, want errIdentityLocked", err)
+	}
+	reunlocked, err := service.Unlock("correct horse battery staple")
+	if err != nil || reunlocked.Status != "ready" || reunlocked.Email != "renamed@example.com" || reunlocked.ID != "代号" {
+		t.Fatalf("Unlock after Update+Lock = %#v, %v", reunlocked, err)
+	}
+}
+
+// 保护模式切换：系统凭证库 <-> 主口令、修改主口令、错旧口令拒绝、不支持凭证库时拒绝切回。
+func TestIdentitySwitchProtectionModes(t *testing.T) {
+	useTempConfig(t)
+	service := IdentityService{}
+	store := useFakeSecretStore(t)
+
+	info, err := service.Setup("switch@example.com", "")
+	if err != nil {
+		t.Fatalf("Setup failed: %v", err)
+	}
+	fp := info.Fingerprint
+	if !store.has(secretKeyFor(fp)) {
+		t.Fatalf("expected keyring KEK after Setup")
+	}
+
+	// keyring -> passphrase：清除凭证库中的 KEK。
+	if _, err := service.SetPassphrase("", "alpha-1"); err != nil {
+		t.Fatalf("SetPassphrase from keyring failed: %v", err)
+	}
+	if store.has(secretKeyFor(fp)) {
+		t.Fatalf("keyring KEK should be deleted after switching to passphrase")
+	}
+
+	// 修改主口令：错旧口令必须拒绝。
+	if _, err := service.SetPassphrase("wrong", "beta-2"); err == nil {
+		t.Fatalf("SetPassphrase accepted wrong current passphrase")
+	}
+	if _, err := service.SetPassphrase("alpha-1", "beta-2"); err != nil {
+		t.Fatalf("SetPassphrase rotate failed: %v", err)
+	}
+
+	// 旧口令失效、新口令生效。
+	clearIdentitySessionCache()
+	if _, err := service.Unlock("alpha-1"); err == nil {
+		t.Fatalf("old passphrase still unlocked after rotation")
+	}
+	if _, err := service.Unlock("beta-2"); err != nil {
+		t.Fatalf("new passphrase failed to unlock: %v", err)
+	}
+
+	// 切回系统凭证库失败（不支持）时不损坏现有主口令配置。
+	store.setErr = errors.ErrUnsupported
+	if _, err := service.UseKeyring("beta-2"); err == nil {
+		t.Fatalf("UseKeyring succeeded when store returned ErrUnsupported")
+	}
+	store.setErr = nil
+	if _, err := service.UseKeyring("wrong"); err == nil {
+		t.Fatalf("UseKeyring accepted wrong current passphrase")
+	}
+	back, err := service.UseKeyring("beta-2")
+	if err != nil || back.Protection != identityProtectionKeyring || back.Fingerprint != fp {
+		t.Fatalf("UseKeyring failed: %#v, %v", back, err)
+	}
+	if !store.has(secretKeyFor(fp)) {
+		t.Fatalf("keyring KEK missing after UseKeyring")
+	}
+}
+
+// 无系统凭证库环境下遇到旧版 v1 明文文件：保持可读（plain 提示），设主口令后安全升级并清除明文私钥。
+func TestIdentityV1FallbackWhenKeyringUnsupported(t *testing.T) {
+	useTempConfig(t)
+	store := useFakeSecretStore(t)
+	store.setErr = errors.ErrUnsupported
+
+	legacy := newTestIdentity(t, "headless@example.com")
+	v1 := identityFile{
+		Version:     1,
+		ID:          legacy.ID,
+		Email:       legacy.Email,
+		Ed25519Priv: base64.StdEncoding.EncodeToString(legacy.Ed25519Priv),
+		Ed25519Pub:  base64.StdEncoding.EncodeToString(legacy.Ed25519Pub),
+		ECDHPriv:    base64.StdEncoding.EncodeToString(legacy.ECDHPriv.Bytes()),
+		ECDHPub:     base64.StdEncoding.EncodeToString(legacy.ECDHPub.Bytes()),
+		CreatedAt:   legacy.CreatedAt,
+	}
+	if err := writeStoreFileLocked(identityFileName, v1); err != nil {
+		t.Fatal(err)
+	}
+
+	service := IdentityService{}
+	info, err := service.Get()
+	if err != nil {
+		t.Fatalf("Get on v1 without keyring failed: %v", err)
+	}
+	if info.Status != "ready" || info.Protection != identityProtectionPlain {
+		t.Fatalf("info = %#v, want ready/plain", info)
+	}
+
+	upgraded, err := service.SetPassphrase("", "now-encrypted")
+	if err != nil {
+		t.Fatalf("SetPassphrase from v1 plain failed: %v", err)
+	}
+	if upgraded.Protection != identityProtectionPassphrase || upgraded.Fingerprint != legacy.fingerprint() {
+		t.Fatalf("upgraded = %#v", upgraded)
+	}
+	body, _ := os.ReadFile(filepath.Join(mustStoreDir(t), identityFileName))
+	var disk identityFile
+	if err := json.Unmarshal(body, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if disk.Version != identityFileVersion || disk.Ed25519Priv != "" || disk.ECDHPriv != "" || disk.SealedPriv == "" {
+		t.Fatalf("plaintext private keys remained on disk: %#v", disk)
 	}
 }

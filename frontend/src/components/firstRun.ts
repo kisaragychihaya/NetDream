@@ -51,6 +51,40 @@ export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunD
   emailInput.spellcheck = false;
   field.append(fieldLabel, emailInput);
 
+  const usePassphraseRow = document.createElement("label");
+  usePassphraseRow.className = "save-options-check first-run-passphrase-toggle";
+  const usePassphraseInput = document.createElement("input");
+  usePassphraseInput.type = "checkbox";
+  const usePassphraseLabel = document.createElement("span");
+  usePassphraseRow.append(usePassphraseInput, usePassphraseLabel);
+
+  const passphraseGroup = document.createElement("div");
+  passphraseGroup.className = "first-run-passphrase-group";
+  passphraseGroup.hidden = true;
+
+  const passphraseField = document.createElement("label");
+  passphraseField.className = "close-confirm-field";
+  const passphraseLabel = document.createElement("span");
+  const passphraseInput = document.createElement("input");
+  passphraseInput.type = "password";
+  passphraseInput.autocomplete = "new-password";
+  passphraseInput.spellcheck = false;
+  passphraseField.append(passphraseLabel, passphraseInput);
+
+  const confirmField = document.createElement("label");
+  confirmField.className = "close-confirm-field";
+  const confirmLabel = document.createElement("span");
+  const confirmInput = document.createElement("input");
+  confirmInput.type = "password";
+  confirmInput.autocomplete = "new-password";
+  confirmInput.spellcheck = false;
+  confirmField.append(confirmLabel, confirmInput);
+
+  const passphraseHint = document.createElement("p");
+  passphraseHint.className = "close-confirm-hint";
+
+  passphraseGroup.append(passphraseField, confirmField, passphraseHint);
+
   const error = document.createElement("p");
   error.className = "close-confirm-error";
   error.hidden = true;
@@ -69,7 +103,7 @@ export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunD
   const skipButton = makeButton();
   const confirmButton = makeButton(true);
 
-  card.append(title, note, field, error, actions);
+  card.append(title, note, field, usePassphraseRow, passphraseGroup, error, actions);
   overlay.append(card);
   document.body.append(overlay);
 
@@ -81,13 +115,26 @@ export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunD
     note.textContent = t("dialog.firstRunNote");
     fieldLabel.textContent = t("dialog.firstRunEmailLabel");
     emailInput.placeholder = t("dialog.firstRunEmailPlaceholder");
+    usePassphraseLabel.textContent = t("dialog.firstRunUsePassphrase");
+    passphraseLabel.textContent = t("dialog.passphraseLabel");
+    passphraseInput.placeholder = t("dialog.passphrasePlaceholder");
+    confirmLabel.textContent = t("dialog.passphraseConfirmLabel");
+    confirmInput.placeholder = t("dialog.passphraseConfirmPlaceholder");
+    passphraseHint.textContent = t("dialog.firstRunPassphraseHint");
     skipButton.textContent = t("dialog.firstRunSkip");
-    confirmButton.textContent = t("dialog.firstRunConfirm");
+    confirmButton.textContent = busy ? t("dialog.firstRunWorking") : t("dialog.firstRunConfirm");
+  };
+
+  const syncPassphraseMode = (): void => {
+    passphraseGroup.hidden = !usePassphraseInput.checked;
   };
 
   const setBusy = (next: boolean): void => {
     busy = next;
     emailInput.disabled = next;
+    usePassphraseInput.disabled = next;
+    passphraseInput.disabled = next;
+    confirmInput.disabled = next;
     skipButton.disabled = next;
     confirmButton.disabled = next;
     confirmButton.textContent = next ? t("dialog.firstRunWorking") : t("dialog.firstRunConfirm");
@@ -106,45 +153,78 @@ export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunD
   // 点遮罩不关闭：首次运行必须明确二选一（见文件头）。Esc 也不注册处理器。
   const hide = (): void => {
     shown = false;
+    passphraseInput.value = "";
+    confirmInput.value = "";
     overlay.hidden = true;
   };
 
   const setup = (email: string): void => {
     if (busy) return;
     clearError();
+    let passphrase = "";
+    if (usePassphraseInput.checked) {
+      passphrase = passphraseInput.value;
+      if (passphrase === "") {
+        showError(t("dialog.passphraseEmpty"));
+        passphraseInput.focus();
+        return;
+      }
+      if (passphrase !== confirmInput.value) {
+        showError(t("dialog.passphraseMismatch"));
+        confirmInput.focus();
+        return;
+      }
+    }
     setBusy(true);
     void (async () => {
       try {
-        const identity = await IdentityService.setup(email);
+        const identity = await IdentityService.setup(email, passphrase);
         setBusy(false);
         hide();
         handlers.ready(identity);
       } catch (cause) {
         setBusy(false);
-        showError(cause instanceof Error ? cause.message : String(cause));
+        const message = cause instanceof Error ? cause.message : String(cause);
+        // 当前平台无可用系统凭证库时，自动展开主口令输入以便用户继续完成初始化。
+        if (!usePassphraseInput.checked && message.includes("系统凭证库")) {
+          usePassphraseInput.checked = true;
+          syncPassphraseMode();
+          passphraseInput.focus();
+        }
+        showError(message);
       }
     })();
   };
 
+  usePassphraseInput.addEventListener("change", () => {
+    clearError();
+    syncPassphraseMode();
+    if (usePassphraseInput.checked) passphraseInput.focus();
+  });
   skipButton.addEventListener("click", () => setup(""));
   confirmButton.addEventListener("click", () => setup(emailInput.value.trim()));
-  emailInput.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    setup(emailInput.value.trim());
-  });
+  for (const input of [emailInput, passphraseInput, confirmInput]) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      setup(emailInput.value.trim());
+    });
+  }
 
-  // 对话框开着时切语言：标题、说明、占位与按钮文案跟着换（已填的邮箱保留）。
+  // 对话框开着时切语言：标题、说明、占位与按钮文案跟着换（已填的邮箱与口令保留）。
   onLangChange(() => {
     if (!shown) return;
     applyLabels();
-    if (busy) confirmButton.textContent = t("dialog.firstRunWorking");
   });
 
   return {
     open: () => {
       if (shown) return;
       clearError();
+      usePassphraseInput.checked = false;
+      passphraseInput.value = "";
+      confirmInput.value = "";
+      syncPassphraseMode();
       setBusy(false);
       applyLabels();
       shown = true;
