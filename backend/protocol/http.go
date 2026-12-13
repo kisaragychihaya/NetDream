@@ -42,6 +42,11 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 		return HTTPResponse{}, err
 	}
 
+	h3 := h3Enabled(req.HTTP3)
+	if h3 != "" && !strings.EqualFold(target.Scheme, "https") {
+		return HTTPResponse{}, fmt.Errorf("HTTP/3 需要 https:// URL：QUIC 始终基于 TLS")
+	}
+
 	body, contentType, sentBody, err := buildBody(req)
 	if err != nil {
 		return HTTPResponse{}, err
@@ -99,16 +104,42 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 	defer expire.Stop()
 
 	client := &http.Client{Transport: proxiedTransport()}
-	if req.HTTP2 && target.Scheme == "http" {
+	var h3Established atomic.Bool
+	switch {
+	case h3 == "force":
+		client.Transport = h3Transport()
+	case h3 == "auto":
+		// Each auto request gets its own transport: the established flag is
+		// per request, and a shared one would mix concurrent requests.
+		transport := newH3Transport(func() { h3Established.Store(true) })
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
+	case req.HTTP2 && target.Scheme == "http":
 		client.Transport = h2cTransport()
 	}
 
 	start := time.Now()
 	resp, err := client.Do(httpReq)
+	if err != nil && h3 == "auto" && !h3Established.Load() {
+		// The QUIC connection never came up (no UDP listener, a blocked port):
+		// auto says to fall back to what every other request uses. An error
+		// after the connection was up belongs to the request and stands.
+		if httpReq.GetBody != nil {
+			if body, gerr := httpReq.GetBody(); gerr == nil {
+				httpReq.Body = body
+			}
+		}
+		resp, err = (&http.Client{Transport: fallbackTransport(req, target)}).Do(httpReq)
+	}
 	if err != nil {
 		return HTTPResponse{}, fmt.Errorf("request failed: %w", deadlineCause(err, timedOut.Load()))
 	}
 	defer resp.Body.Close()
+
+	// The page shows the protocol it actually got; HTTP/3 is one name there.
+	if resp.ProtoMajor == 3 {
+		resp.Proto = "HTTP/3"
+	}
 
 	meta := HTTPResponse{
 		Status:      resp.StatusCode,

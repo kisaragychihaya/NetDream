@@ -93,7 +93,12 @@
     "composerTimeoutLabel": "タイムアウト（秒）",
     "composerTimeoutPlaceholder": "0 = 既定 60s",
     "composerTimeoutTitle": "リクエスト 1 回のタイムアウト秒数。0 はバックエンド既定の 60 秒",
-    "h2cTitle": "http:// の平文では HTTP/2（h2c）を強制します。https は常に自動でネゴシエーションします"
+    "h2cTitle": "http:// の平文では HTTP/2（h2c）を強制します。https は常に自動でネゴシエーションします。HTTP/3 とは排他です",
+    "http3Label": "HTTP/3 の転送モード",
+    "http3Off": "オフ",
+    "http3Auto": "自動",
+    "http3Force": "強制",
+    "http3Title": "HTTP/3（QUIC）：自動は h3 を優先して試し、失敗時は h2/h1 にフォールバックします。強制は h3 のみ。https:// でのみ有効で、有効中は h2c を使えません"
   },
   "tabs": {
     "headers": "Header",

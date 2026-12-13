@@ -708,6 +708,7 @@ func composerRequest(entry SavedRequest) APIRequest {
 		Cookies:    append([]KeyValue(nil), entry.Cookies...),
 		Timeout:    entry.Timeout,
 		HTTP2:      entry.HTTP2,
+		HTTP3:      entry.HTTP3,
 		PreScript:  entry.PreScript,
 		PostScript: entry.PostScript,
 	}

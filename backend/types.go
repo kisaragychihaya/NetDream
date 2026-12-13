@@ -46,6 +46,9 @@ type APIRequest struct {
 	Cookies    []KeyValue  `json:"cookies"`
 	Timeout    int         `json:"timeout"` // seconds; 0 uses the default
 	HTTP2      bool        `json:"http2"`   // h2c：对 http:// 明文强制 HTTP/2（https 始终自动协商，忽略此项）
+	// HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（优先尝试 HTTP/3，
+	// 连接失败回退 h2/h1）| "force"（仅 HTTP/3）。仅 https:// URL 有效。
+	HTTP3 string `json:"http3"`
 	// 预执行脚本（JS，goja 运行）；空 = 不执行。在 {{var}} 替换与请求组装之前运行。
 	PreScript string `json:"preScript"`
 	// 后执行脚本（JS，goja 运行）；空 = 不执行。拿到响应后运行。
@@ -354,10 +357,11 @@ type SavedRequest struct { // RequestState 的快照 + 展示名
 	Cookies         []KeyValue         `json:"cookies"`
 	Timeout         int                `json:"timeout"`
 	HTTP2           bool               `json:"http2"`
-	PreScript       string             `json:"preScript"`     // 预执行脚本；空 = 无；socket kind 下为预连接脚本（改写 url/headers/query）
-	PostScript      string             `json:"postScript"`    // 后执行脚本；空 = 无
-	SendScript      string             `json:"sendScript"`    // 发送消息脚本；仅 WS/TCP/Socket.IO 使用，空 = 无
-	ReceiveScript   string             `json:"receiveScript"` // 接收消息脚本；仅 WS/TCP/Socket.IO 使用，空 = 无
+	HTTP3           string             `json:"http3"`          // HTTP/3 传输模式："off"（默认）| "auto" | "force"；仅 https:// 有效
+	PreScript       string             `json:"preScript"`      // 预执行脚本；空 = 无；socket kind 下为预连接脚本（改写 url/headers/query）
+	PostScript      string             `json:"postScript"`     // 后执行脚本；空 = 无
+	SendScript      string             `json:"sendScript"`     // 发送消息脚本；仅 WS/TCP/Socket.IO 使用，空 = 无
+	ReceiveScript   string             `json:"receiveScript"`  // 接收消息脚本；仅 WS/TCP/Socket.IO 使用，空 = 无
 	ComposerScript  string             `json:"composerScript"` // composer 自动化脚本（goja，nd.composer API）；仅 kind="composer" 使用，空 = 无
 	Assertions      []SavedAssertion   `json:"assertions"`
 	Messages        []SavedMessage     `json:"messages"`        // WS/TCP/Socket.IO 使用；nil 落盘补 []（生成 TS 类型要求）

@@ -6,6 +6,7 @@ import {
   getRequest,
   getResponse,
   getWorkspace,
+  HTTP3_MODES,
   METHODS,
   renameCurrentDocument,
   subscribe,
@@ -38,6 +39,12 @@ const URL_PLACEHOLDER_KEYS: Record<RequestKind, string> = {
   // Markdown / Composer 条目没有 URL 输入框，占位符不会出现，键只为类型完整。
   composer: "urlbar.composerPlaceholder",
   markdown: "urlbar.markdownPlaceholder",
+};
+
+const HTTP3_OPTION_KEYS: Record<(typeof HTTP3_MODES)[number], string> = {
+  "": "urlbar.http3Off",
+  auto: "urlbar.http3Auto",
+  force: "urlbar.http3Force",
 };
 
 export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => void {
@@ -105,7 +112,28 @@ export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => 
   h2cLabel.textContent = "h2c";
   h2c.append(h2cBox, h2cLabel);
 
-  host.append(method, url, h2c, send, docName, timeoutField);
+  // HTTP/3 下拉：与 h2c 互斥——h3 只对 https:// 生效，h2c 只对 http:// 生效。
+  const http3Field = document.createElement("label");
+  http3Field.className = "h2c-toggle";
+  http3Field.title = t("urlbar.http3Title");
+  http3Field.dataset.i18nAttr = "title:urlbar.http3Title";
+  const http3Label = document.createElement("span");
+  http3Label.textContent = "HTTP/3";
+  const http3Select = document.createElement("select");
+  http3Select.id = "http3";
+  http3Select.setAttribute("aria-label", t("urlbar.http3Label"));
+  http3Select.dataset.i18nAttr = "aria-label:urlbar.http3Label";
+  for (const mode of HTTP3_MODES) {
+    const option = document.createElement("option");
+    option.value = mode;
+    const key = HTTP3_OPTION_KEYS[mode];
+    option.dataset.i18n = key;
+    option.textContent = t(key);
+    http3Select.append(option);
+  }
+  http3Field.append(http3Label, http3Select);
+
+  host.append(method, url, h2c, http3Field, send, docName, timeoutField);
 
   const socketKind = (): boolean => {
     const kind = getRequest().kind;
@@ -154,9 +182,10 @@ export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => 
     const state = getRequest();
 
     if (state.kind === "markdown" || state.kind === "composer") {
-      // 文档模式：URL/方法/h2c 收起，右侧是名称输入框 +（编排才有）超时输入。
+      // 文档模式：URL/方法/h2c/HTTP·3 收起，右侧是名称输入框 +（编排才有）超时输入。
       if (!method.hidden) method.hidden = true;
       if (!h2c.hidden) h2c.hidden = true;
+      if (!http3Field.hidden) http3Field.hidden = true;
       if (!url.hidden) url.hidden = true;
       if (send.hidden) send.hidden = false;
       if (docName.hidden) docName.hidden = false;
@@ -202,6 +231,7 @@ export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => 
     const socket = state.kind !== "http";
     if (method.hidden !== socket) method.hidden = socket;
     if (h2c.hidden !== socket) h2c.hidden = socket;
+    if (http3Field.hidden !== socket) http3Field.hidden = socket;
     if (url.placeholder !== t(URL_PLACEHOLDER_KEYS[state.kind])) url.placeholder = t(URL_PLACEHOLDER_KEYS[state.kind]);
     if (url.value !== state.url) url.value = state.url;
 
@@ -235,6 +265,10 @@ export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => 
     if (method.value !== state.method) method.value = state.method;
     method.dataset.method = method.value;
     if (h2cBox.checked !== state.http2) h2cBox.checked = state.http2;
+    if (http3Select.value !== state.http3) http3Select.value = state.http3;
+    // 选了 HTTP/3 就禁用 h2c：两者一个走 https、一个走 http 明文，同时选没有意义。
+    const http3On = state.http3 !== "";
+    if (h2cBox.disabled !== http3On) h2cBox.disabled = http3On;
     const { sending, streaming } = getResponse();
     send.disabled = sending;
     const label = streaming ? t("urlbar.receiving") : sending ? t("urlbar.sending") : t("urlbar.send");
@@ -274,6 +308,15 @@ export function mountUrlBar(host: HTMLElement, handlers: UrlBarHandlers): () => 
   h2cBox.addEventListener("change", () => {
     updateRequest((state) => {
       state.http2 = h2cBox.checked;
+    });
+  });
+
+  http3Select.addEventListener("change", () => {
+    const mode = HTTP3_MODES.find((value) => value === http3Select.value) ?? "";
+    updateRequest((state) => {
+      state.http3 = mode;
+      // 互斥：选了 HTTP/3 就关掉 h2c，避免把两个都发给后端。
+      if (mode !== "") state.http2 = false;
     });
   });
 

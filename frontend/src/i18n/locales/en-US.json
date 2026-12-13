@@ -93,7 +93,12 @@
     "composerTimeoutLabel": "Timeout (s)",
     "composerTimeoutPlaceholder": "0 = default 60s",
     "composerTimeoutTitle": "Per-request timeout in seconds; 0 means the backend default of 60 seconds",
-    "h2cTitle": "Force HTTP/2 over cleartext http:// (h2c); https always negotiates automatically"
+    "h2cTitle": "Force HTTP/2 over cleartext http:// (h2c); https always negotiates automatically. Mutually exclusive with HTTP/3",
+    "http3Label": "HTTP/3 transport mode",
+    "http3Off": "Off",
+    "http3Auto": "Auto",
+    "http3Force": "Force",
+    "http3Title": "HTTP/3 (QUIC): Auto tries h3 first and falls back to h2/h1; Force uses h3 only. Applies to https:// URLs only; h2c is disabled while enabled"
   },
   "tabs": {
     "headers": "Header",

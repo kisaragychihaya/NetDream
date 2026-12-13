@@ -24,6 +24,11 @@ export interface APIRequest {
   timeout: number;
   /** h2c：对 http:// 明文强制 HTTP/2（https 始终自动协商，忽略此项） */
   http2: boolean;
+  /**
+   * HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（优先尝试 HTTP/3，
+   * 连接失败回退 h2/h1）| "force"（仅 HTTP/3）。仅 https:// URL 有效。
+   */
+  http3: string;
   /** 预执行脚本（JS，goja 运行）；空 = 不执行。在 {{var}} 替换与请求组装之前运行。 */
   preScript: string;
   /** 后执行脚本（JS，goja 运行）；空 = 不执行。拿到响应后运行。 */
@@ -380,6 +385,8 @@ export interface SavedRequest {
   cookies: KeyValue[];
   timeout: number;
   http2: boolean;
+  /** HTTP/3 传输模式："off"（默认）| "auto" | "force"；仅 https:// 有效 */
+  http3: string;
   /** 预执行脚本；空 = 无；socket kind 下为预连接脚本（改写 url/headers/query） */
   preScript: string;
   /** 后执行脚本；空 = 无 */

@@ -14,7 +14,7 @@ NetDream 是一个跑在桌面上的 API 自动化测试与调试工具：Go 后
 
 ## 特性
 
-- **HTTP 调试**：方法 / Header / Query / Path 参数 / Body（form-data 文本与**文件**字段、urlencoded、raw、binary）、Basic / Bearer 认证、Cookie、超时
+- **HTTP 调试**：方法 / Header / Query / Path 参数 / Body（form-data 文本与**文件**字段、urlencoded、raw、binary）、Basic / Bearer 认证、Cookie、超时；HTTP/3（QUIC）自动 / 强制两种模式，响应协议版本可见
 - **HTTP/2**：`https://` 自动协商，`http://` 可强制 h2c，响应协议版本可见
 - **SSE 流式响应**：事件实时列表、随时停止
 - **WebSocket / TCP 调试**：连接 / 断开、握手请求头 / 查询参数 / 子协议、消息模板（Text / JSON / XML / HTML / Binary）、实时收发日志、握手响应头；**连接脚本**：预连接（改写地址 / 请求头 / 查询参数与变量）、发送（改写消息内容）、接收（断言 / 日志）三钩子
@@ -65,6 +65,7 @@ bun run typecheck     # 前端类型检查
 bun run sse:demo      # 本地 SSE 测试服务器（http://localhost:8123/sse）
 bun run socket:demo   # 本地 WS/TCP 回显服务器（ws://localhost:8124，tcp://localhost:8125）
 bun run socketio:demo # 本地 Socket.IO 演示服务器（http://localhost:6021/，命名空间 /admin）
+bun run h3:demo       # 本地 HTTP/3 演示服务器（https://localhost:8443，启动时内存自签证书）
 go run ./scripts/grpc-demo # 本地 gRPC 演示服务器（明文 127.0.0.1:50051，interop 测试服务 + 服务器反射）
 ```
 
@@ -82,6 +83,7 @@ bunx mygo build -platform windows/amd64 -skip-installer
 - 侧栏列表暂无搜索；同级顺序靠拖入文件夹 / 根目录尾部调整（无同级拖动手柄）
 - Markdown 暂不支持数学公式、图片上传、录音与导出（运行时资源按需本地化，冷门图表块按普通代码块显示）
 - 响应示例每条请求只保存一份（列表结构已为多示例扩展预留）
+- HTTP/3 (QUIC) 走 UDP 直连，不经系统代理（HTTP 代理的 CONNECT 只支持 TCP）
 
 ## License
 

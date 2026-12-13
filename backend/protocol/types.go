@@ -50,6 +50,9 @@ type HTTPRequest struct {
 	Cookies    []KeyValue
 	Timeout    int  // seconds; 0 uses the default
 	HTTP2      bool // h2c：对 http:// 明文强制 HTTP/2
+	// HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（先尝试 HTTP/3，
+	// 仅在 QUIC 连接建立失败时回退 h2/h1）| "force"（仅 HTTP/3，失败即报错）。
+	HTTP3 string
 }
 
 // ResponseCookie is one cookie the response set.

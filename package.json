@@ -11,7 +11,8 @@
     "typecheck": "bun run --cwd frontend typecheck",
     "sse:demo": "bun scripts/sse-demo.ts",
     "socket:demo": "bun scripts/socket-demo.ts",
-    "socketio:demo": "bun scripts/socketio-demo.ts"
+    "socketio:demo": "bun scripts/socketio-demo.ts",
+    "h3:demo": "go run ./scripts/h3-demo"
   },
   "devDependencies": {
     "mygo-cli": "^0.10.0"

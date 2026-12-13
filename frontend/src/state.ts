@@ -97,6 +97,8 @@ export interface RequestState {
   cookies: KVRow[];
   timeout: number;
   http2: boolean;
+  /** HTTP/3 传输模式：""（关闭）| "auto"（优先 h3，失败回退）| "force"（仅 h3）。 */
+  http3: string;
   assertions: AssertionRule[];
   /** WS/TCP/Socket.IO 的已存消息模板。 */
   messages: SavedMessage[];
@@ -208,6 +210,7 @@ function defaultRequest(kind: RequestKind = "http"): RequestState {
     cookies: [emptyRow()],
     timeout: 0,
     http2: false,
+    http3: "",
     assertions: [],
     messages: [],
     socketProtocol: "",
@@ -621,6 +624,13 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
   return fallback;
 }
 
+/** HTTP/3 模式：关闭（空串）、自动、强制。后端的 "off" 与空串同义，载入时归一成空串。 */
+export const HTTP3_MODES = ["", "auto", "force"] as const;
+
+function http3Mode(value: unknown): string {
+  return oneOf(value, HTTP3_MODES, "");
+}
+
 /** 字符串列表（proto 文件、import 目录）：非数组给空表，非字符串项丢掉。 */
 function textList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -754,6 +764,7 @@ function hydrate(source: Record<string, unknown>): RequestState {
     cookies: hydrateRows(source.cookies, emptyRow),
     timeout: wholeNumber(source.timeout),
     http2: flag(source.http2, false),
+    http3: http3Mode(source.http3),
     assertions: hydrateAssertions(source.assertions),
     messages: hydrateMessages(source.messages),
     socketProtocol: text(source.socketProtocol),
@@ -891,6 +902,7 @@ export function buildRequest(): APIRequest {
     cookies: wireValues(state.cookies),
     timeout: state.timeout,
     http2: state.http2,
+    http3: state.http3,
     preScript: state.preScript,
     postScript: state.postScript,
     vars: { ...vars },
@@ -955,6 +967,7 @@ function requestFromSaved(saved: SavedRequest): RequestState {
     cookies: rowsFromValues(saved.cookies),
     timeout: wholeNumber(saved.timeout),
     http2: saved.http2 === true,
+    http3: http3Mode(saved.http3),
     assertions: saved.assertions.map((rule) => ({
       id: text(rule.id) || newRuleId(),
       enabled: flag(rule.enabled, true),
@@ -1099,6 +1112,7 @@ function blankDocumentEntry(kind: RequestKind): SavedRequest {
     cookies: [],
     timeout: 0,
     http2: false,
+    http3: "",
     assertions: [],
     messages: [],
     socketProtocol: "",
@@ -1372,6 +1386,7 @@ export function snapshotCurrent(): SavedRequest {
     cookies: wireValues(state.cookies),
     timeout: state.timeout,
     http2: state.http2,
+    http3: state.http3,
     assertions: state.assertions.map((rule) => ({
       id: rule.id,
       enabled: rule.enabled,

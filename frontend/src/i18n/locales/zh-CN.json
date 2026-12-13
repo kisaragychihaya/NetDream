@@ -93,7 +93,12 @@
     "composerTimeoutLabel": "超时（秒）",
     "composerTimeoutPlaceholder": "0 = 默认 60s",
     "composerTimeoutTitle": "单次请求的超时秒数；0 表示后端默认 60 秒",
-    "h2cTitle": "对 http:// 明文强制 HTTP/2（h2c）；https 始终自动协商"
+    "h2cTitle": "对 http:// 明文强制 HTTP/2（h2c）；https 始终自动协商。与 HTTP/3 互斥",
+    "http3Label": "HTTP/3 传输模式",
+    "http3Off": "关闭",
+    "http3Auto": "自动",
+    "http3Force": "强制",
+    "http3Title": "HTTP/3（QUIC）：自动先尝试 h3、失败回退 h2/h1；强制仅用 h3。仅 https:// 有效，启用后 h2c 不可用"
   },
   "tabs": {
     "headers": "Header",

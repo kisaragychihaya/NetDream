@@ -31,6 +31,8 @@ backend/
   protocol/            # 网络协议实现（package protocol，不 import main；契约类型由 main 映射进来）
     types.go           # 自有的协议类型：KeyValue、FormField、AuthInfo、HTTPRequest/HTTPResponse、ResponseCookie、SSEOpen/SSEEvent/SSEMessage、Emit、ConnectParams、SendParams、SocketEvent、Sink
     http.go            # Do：URL/Body 构造、头与 Cookie、认证、超时、h2c、响应整形与截断（transport 进程级共享，代理按请求查；见 proxy*.go）
+    http3.go           # HTTP/3 (QUIC)：off/auto/force 模式、auto 仅在 QUIC 连接未建立时回退、force 失败即报错、响应 Proto 归一
+    http3_test.go      # HTTP/3 集成测试（真实 QUIC 服务）：force GET/POST/SSE、auto 回退、无 QUIC 监听即失败、拒绝 http://
     sse.go             # SSE：Content-Type 判定、Open/Event 经 Emit 回调推送、事件流解析器（单行 1MiB、单事件 data 10MiB 限额）
     socket.go          # 连接注册表 + WS/TCP 读写循环 + Connect/Send/Disconnect
     socket_test.go     # Connect 的取消语义：WS/TCP 读中取消、握手中取消、Disconnect 结束读循环
@@ -80,6 +82,7 @@ scripts/
   sse-demo.ts          # 本地 SSE 测试服务器（http://localhost:8123/sse）
   socket-demo.ts       # 本地 WS/TCP 回显测试服务器（ws://localhost:8124，tcp://localhost:8125）
   socketio-demo.ts     # 本地 Socket.IO 演示服务器（http://localhost:6021/，命名空间 /admin）
+  h3-demo/             # 本地 HTTP/3 演示服务器（https://localhost:8443，内存自签证书；go run ./scripts/h3-demo）
   grpc-demo/           # 本地 gRPC 演示服务器（明文 127.0.0.1:50051，interop 测试服务 + 服务器反射；go run ./scripts/grpc-demo）
 resources/
   icon.png             # 应用图标（正方形 PNG）：mygo.config.ts 的 icon 指向它，
@@ -137,6 +140,9 @@ type APIRequest struct {
 	Cookies    []KeyValue  `json:"cookies"`
 	Timeout    int         `json:"timeout"` // 秒；0 = 默认 30s
 	HTTP2      bool        `json:"http2"`   // h2c：对 http:// 明文强制 HTTP/2（https 始终自动协商，忽略此项）
+	// HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（优先尝试 HTTP/3，
+	// 仅 QUIC 连接未建立时回退 h2/h1）| "force"（仅 HTTP/3，失败即报错）。仅 https:// 有效。
+	HTTP3 string `json:"http3"`
 	// 预执行脚本（JS，goja 运行）；空 = 不执行。在 {{var}} 替换与请求组装之前运行。
 	PreScript string `json:"preScript"`
 	// 后执行脚本（JS，goja 运行）；空 = 不执行。拿到响应后运行。
@@ -292,7 +298,7 @@ type SocketEvent struct {
 方法：
 
 - `Send(ctx context.Context, req APIRequest, stream *mygo.Channel[SSEMessage]) (APIResponse, error)` — 发送请求。
-  实现在 `backend/protocol/http.go`（`Do`）+ `sse.go`：main 只做脚本编排与类型映射，
+  实现在 `backend/protocol/http.go`（`Do`）+ `http3.go`（HTTP/3 传输）+ `sse.go`：main 只做脚本编排与类型映射，
   SSE 的 `stream` 由 main 适配成 `protocol.Emit` 回调（`func(protocol.SSEMessage) error`），
   protocol 不依赖 IPC 的 Channel。
   - 普通响应：stream 不使用（Send 返回时自动关闭），行为同前；
@@ -804,6 +810,7 @@ type SavedRequest struct { // RequestState 的快照 + 展示名
 	Cookies    []KeyValue       `json:"cookies"`
 	Timeout    int              `json:"timeout"`
 	HTTP2      bool             `json:"http2"`
+	HTTP3      string           `json:"http3"`          // HTTP/3 传输模式："off"（默认）| "auto" | "force"；仅 https:// 有效
 	PreScript  string           `json:"preScript"`  // 预执行脚本（HTTP）/ 预连接脚本（WS/TCP/Socket.IO）；空 = 无
 	PostScript string           `json:"postScript"` // 后执行脚本；空 = 无（仅 HTTP）
 	SendScript    string        `json:"sendScript"`    // 发送消息脚本（onSend）；仅 WS/TCP/Socket.IO 使用
@@ -902,14 +909,25 @@ type TrustedIdentity struct {
 }
 ```
 
-H2 说明：`https://` 始终经 ALPN 自动协商 HTTP/2（Proto 字段可见结果）；
+H2/H3 说明：`https://` 始终经 ALPN 自动协商 HTTP/2（Proto 字段可见结果）；
 `http://` 默认 HTTP/1.1，`APIRequest.HTTP2=true` 时改用
 `golang.org/x/net/http2` 的 `Transport{AllowHTTP: true}` 走 h2c prior-knowledge。
 h2c 经代理时由 `dialViaProxy` 手写 CONNECT：这条隧道握手带 30s 期限（代理可能接了
 连接却一直不回应答），隧道建成后清掉期限，之后的读写交给请求自己的 ctx。
 
+HTTP/3（QUIC）由 `APIRequest.HTTP3` 选择：`"off"`（默认，空同义）保持上面的 h2/h1
+行为；`"auto"` 先试 HTTP/3，只在 **QUIC 连接没有建立**（拨号或握手失败）时才回退到
+普通请求的 transport（`proxiedTransport`，仍按系统代理规则），连接建立之后的错误
+属于请求本身、直接返回——回退只发生在请求肯定没发出去的时候，避免重复发送；
+`"force"` 只用 HTTP/3，失败即报错。两种模式都只对 `https://` 有效（`http://` 直接
+报错，QUIC 始终基于 TLS）。响应 `ProtoMajor == 3` 时协议版本统一显示为 `"HTTP/3"`
+（服务端 `r.Proto` 是 `"HTTP/3.0"`）。QUIC 走 UDP 直连，**不经系统代理**（HTTP 代理的
+CONNECT 只支持 TCP）；`auto` 回退的那一段照旧走代理。
+
 Transport 复用：普通请求与 h2c 各只有一个包级共享的 transport（`sync.Once` 建一次），
 不再每次请求克隆一份 `http.DefaultTransport`——连接池与 TLS 会话因此跨请求复用。
+HTTP/3 的 `force` 同样共用一个包级 transport（QUIC 连接池跨请求复用），`auto` 则
+每个请求新建一份（回退标志按请求计）。
 `Proxy` 仍是 `proxyForRequest` 回调，所以「环境变量优先、系统代理兜底」照旧按请求
 解析，改代理不用重启；`http.Transport` 与 `http2.Transport` 本身并发安全。
 

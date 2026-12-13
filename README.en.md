@@ -12,7 +12,7 @@ NetDream is a desktop API debugging tool: a Go backend that talks to the wire di
 
 ## Features
 
-- **HTTP debugging**: methods / headers / query / path params / body (form-data text and **file** fields, urlencoded, raw, binary), Basic / Bearer auth, cookies, timeouts
+- **HTTP debugging**: methods / headers / query / path params / body (form-data text and **file** fields, urlencoded, raw, binary), Basic / Bearer auth, cookies, timeouts; HTTP/3 (QUIC) with auto / force modes and response protocol display
 - **HTTP/2**: ALPN negotiation on `https://`, forced h2c on `http://`, response protocol visible
 - **SSE streaming**: live event table, stop anytime
 - **WebSocket / TCP debugging**: connect / disconnect, handshake headers / query params / subprotocols, message templates (Text / JSON / XML / HTML / Binary), live send/receive log, handshake response headers; **connection scripts**: pre-connect (rewrite URL / headers / query / variables), on-send (rewrite payload), on-receive (assert / log) hooks
@@ -65,6 +65,7 @@ bun run typecheck     # frontend type check
 bun run sse:demo      # local SSE test server (http://localhost:8123/sse)
 bun run socket:demo   # local WS/TCP echo servers (ws://localhost:8124, tcp://localhost:8125)
 bun run socketio:demo # local Socket.IO demo server (http://localhost:6021/, namespace /admin)
+bun run h3:demo       # local HTTP/3 demo server (https://localhost:8443, self-signed cert generated in memory)
 go run ./scripts/grpc-demo # local gRPC demo server (plaintext 127.0.0.1:50051, interop test service + reflection)
 ```
 
@@ -82,6 +83,7 @@ bunx mygo build -platform windows/amd64 -skip-installer
 - No search in the sidebar list; sibling order is adjusted by dragging into a folder / the root tail (no same-level drag handles)
 - Markdown has no math, image upload, recording or export (runtime assets are localized on demand; exotic diagram blocks render as plain code blocks)
 - Only one response example per request (the list structure is ready for multi-example expansion)
+- HTTP/3 (QUIC) connects directly over UDP and bypasses the system proxy (HTTP proxy CONNECT only tunnels TCP)
 
 ## License
 

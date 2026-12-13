@@ -115,6 +115,7 @@ func protocolRequest(req APIRequest) protocol.HTTPRequest {
 		Cookies: protocolPairs(req.Cookies),
 		Timeout: req.Timeout,
 		HTTP2:   req.HTTP2,
+		HTTP3:   req.HTTP3,
 	}
 }
 
