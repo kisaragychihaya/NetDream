@@ -27,6 +27,8 @@ export interface PassphraseDialog {
   changePassphrase: () => Promise<IdentityInfo | null>;
   /** 验证当前口令后切回系统凭证库保护；取消返回 null。 */
   useKeyring: () => Promise<IdentityInfo | null>;
+  /** 弹窗是否正在显示。 */
+  isOpen: () => boolean;
 }
 
 const FINGERPRINT_PREVIEW_LEN = 16;
@@ -311,5 +313,6 @@ export function mountPassphraseDialog(): PassphraseDialog {
     setPassphrase: () => openMode({ kind: "setPassphrase" }),
     changePassphrase: () => openMode({ kind: "changePassphrase" }),
     useKeyring: () => openMode({ kind: "useKeyring" }),
+    isOpen: () => mode !== null,
   };
 }

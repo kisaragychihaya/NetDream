@@ -311,6 +311,10 @@ export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialo
 
   let identity: IdentityInfo | null = getCachedIdentity();
   let trusted: TrustedIdentity[] = [];
+  let identitySeq = 0;
+  let trustedSeq = 0;
+  let savingIdentity = false;
+  const untrusting = new Set<string>();
 
   const showIdentityError = (message: string | null): void => {
     identityError.hidden = message === null;
@@ -336,13 +340,18 @@ export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialo
     const protection = identity?.protection ?? "";
 
     // 还没建立身份：输入框留空且不可编辑；已锁定：展示公开信息但禁止修改。
-    emailInput.value = identity?.email ?? "";
-    idInput.value = identity?.id ?? "";
+    // 用户正在聚焦输入时（且处于可编辑状态）不被后台刷新覆盖掉正在敲的内容。
+    if (!ready || document.activeElement !== emailInput) {
+      emailInput.value = identity?.email ?? "";
+    }
+    if (!ready || document.activeElement !== idInput) {
+      idInput.value = identity?.id ?? "";
+    }
     ed25519Input.value = identity?.ed25519 ?? "";
     ecdhInput.value = identity?.ecdh ?? "";
     fingerprintValue.textContent = (identity?.fingerprint ?? "").slice(0, FINGERPRINT_DISPLAY_LENGTH);
     fingerprintValue.title = identity?.fingerprint ?? "";
-    for (const button of [emailSave, idSave]) button.disabled = !ready;
+    for (const button of [emailSave, idSave]) button.disabled = !ready || savingIdentity;
     emailInput.disabled = !ready;
     idInput.disabled = !ready;
     for (const button of copyButtons) button.disabled = !exists;
@@ -395,17 +404,24 @@ export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialo
         remove.type = "button";
         remove.className = "identity-btn danger";
         remove.textContent = t("settings.identity.remove");
+        remove.disabled = untrusting.has(row.fingerprint);
         remove.addEventListener("click", () => {
+          if (untrusting.has(row.fingerprint)) return;
+          untrusting.add(row.fingerprint);
+          trustedSeq += 1;
           remove.disabled = true;
           void (async () => {
             try {
               await IdentityService.untrust(row.fingerprint);
+              trustedSeq += 1;
               trusted = trusted.filter((item) => item.fingerprint !== row.fingerprint);
               showIdentityError(null);
             } catch (cause) {
               showIdentityError(t("settings.identity.untrustFailed", { error: messageOf(cause) }));
+            } finally {
+              untrusting.delete(row.fingerprint);
+              renderTrusted();
             }
-            renderTrusted();
           })();
         });
 
@@ -417,43 +433,62 @@ export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialo
 
   // 拉一次身份与信任列表：打开设置页时、以及信任列表被改动后。
   const refreshIdentity = (): void => {
+    const myIdSeq = ++identitySeq;
+    const myTrustSeq = ++trustedSeq;
     void (async () => {
       try {
         const next = await IdentityService.get();
-        identity = next.status === "unset" ? null : next;
-        setCachedIdentity(identity);
-        showIdentityError(null);
+        if (myIdSeq === identitySeq) {
+          identity = next.status === "unset" ? null : next;
+          setCachedIdentity(identity);
+          showIdentityError(null);
+          renderIdentity();
+        }
       } catch (cause) {
-        showIdentityError(t("settings.identity.loadFailed", { error: messageOf(cause) }));
+        if (myIdSeq === identitySeq) {
+          showIdentityError(t("settings.identity.loadFailed", { error: messageOf(cause) }));
+          renderIdentity();
+        }
       }
-      renderIdentity();
       try {
-        trusted = await IdentityService.trusted();
+        const nextTrusted = await IdentityService.trusted();
+        if (myTrustSeq === trustedSeq) {
+          trusted = nextTrusted;
+          renderTrusted();
+        }
       } catch (cause) {
-        trusted = [];
-        showIdentityError(t("settings.identity.loadFailed", { error: messageOf(cause) }));
+        if (myTrustSeq === trustedSeq) {
+          trusted = [];
+          showIdentityError(t("settings.identity.loadFailed", { error: messageOf(cause) }));
+          renderTrusted();
+        }
       }
-      renderTrusted();
     })();
   };
 
   const saveField = (field: "email" | "id", button: HTMLButtonElement): void => {
-    if (identity === null) return;
+    if (identity === null || savingIdentity || button.disabled) return;
     const email = field === "email" ? emailInput.value.trim() : "";
     const id = field === "id" ? idInput.value.trim() : "";
     // 空串后端按「这一项不动」处理：没改就别白跑一次。
     if ((field === "email" ? email : id) === "") return;
-    button.disabled = true;
+    savingIdentity = true;
+    identitySeq += 1;
+    emailSave.disabled = true;
+    idSave.disabled = true;
     void (async () => {
       try {
         const next = await IdentityService.update(email, id);
+        identitySeq += 1;
         identity = next.status === "unset" ? null : next;
         setCachedIdentity(identity);
         showIdentityError(null);
       } catch (cause) {
         showIdentityError(t("settings.identity.saveFailed", { error: messageOf(cause) }));
+      } finally {
+        savingIdentity = false;
+        renderIdentity();
       }
-      renderIdentity();
     })();
   };
 
@@ -472,6 +507,7 @@ export function mountSettings(passphraseDialog: PassphraseDialog): SettingsDialo
 
   const applyIdentityUpdate = (next: IdentityInfo | null): void => {
     if (next === null) return;
+    identitySeq += 1;
     identity = next.status === "unset" ? null : next;
     setCachedIdentity(identity);
     showIdentityError(null);

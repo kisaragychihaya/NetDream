@@ -150,7 +150,7 @@ func (WorkspaceService) ResolveTrust(fingerprint string, remember bool) (Workspa
 			return WorkspaceFile{}, err
 		}
 	} else {
-		rememberTrustOnce(fingerprint)
+		pending.read.trustApproved = true
 	}
 	data, err := finishBandRead(pending.read)
 	if err != nil {
@@ -178,11 +178,13 @@ func (WorkspaceService) Save(path string, data WorkspaceData, opts SaveOptions) 
 	if err != nil {
 		return err
 	}
+	bandWriteMu.Lock()
+	defer bandWriteMu.Unlock()
 	envelope, err := saveBandEnvelope(path, opts, identity)
 	if err != nil {
 		return err
 	}
-	if err := writeBandContainer(path, data, identity, envelope, defaultBandContainerLimits()); err != nil {
+	if err := writeBandContainerLocked(path, data, identity, envelope, defaultBandContainerLimits()); err != nil {
 		return err
 	}
 	// 写成功的信封就是这个路径现在的信封；明文则清掉旧的。
@@ -242,18 +244,27 @@ func (WorkspaceService) CloseWindow() {
 // readBand reads the workspace an archive holds.
 func readBand(path string) (WorkspaceData, error) {
 	name := filepath.Base(path)
-	// Stat before ReadFile: a hand-made .band can be larger than the memory
+	f, err := os.Open(path)
+	if err != nil {
+		return WorkspaceData{}, fmt.Errorf("opening %s failed: %w", name, err)
+	}
+	defer f.Close()
+
+	// Stat before reading: a hand-made .band can be larger than the memory
 	// this app is willing to spend on opening it.
-	info, err := os.Stat(path)
+	info, err := f.Stat()
 	if err != nil {
 		return WorkspaceData{}, fmt.Errorf("opening %s failed: %w", name, err)
 	}
 	if info.Size() > bandMaxArchiveSize {
 		return WorkspaceData{}, fmt.Errorf("%w: %s is %d MiB, the limit is %d MiB", errBandLimit, name, info.Size()>>20, bandMaxArchiveSize>>20)
 	}
-	body, err := os.ReadFile(path)
+	body, err := io.ReadAll(io.LimitReader(f, bandMaxArchiveSize+1))
 	if err != nil {
 		return WorkspaceData{}, fmt.Errorf("opening %s failed: %w", name, err)
+	}
+	if int64(len(body)) > bandMaxArchiveSize {
+		return WorkspaceData{}, fmt.Errorf("%w: %s is over %d MiB", errBandLimit, name, bandMaxArchiveSize>>20)
 	}
 	return readBandBytes(body, name)
 }

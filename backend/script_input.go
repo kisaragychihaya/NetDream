@@ -70,6 +70,9 @@ var scriptInputBridge ndapi.InputBridge = awaitScriptInput
 // awaitScriptInput 是 ndapi 的 InputBridge：把输入请求发到发起这次运行的页面，
 // 阻塞等用户回答；运行被取消（页面关闭、composer 终止）时按中断路径返回。
 func awaitScriptInput(ctx context.Context, name, prompt string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", &ndapi.AbortError{Canceled: errors.Is(err, context.Canceled)}
+	}
 	page := mygo.CallerPage(ctx)
 	if page == nil {
 		return "", errors.New("当前没有可交互的页面")

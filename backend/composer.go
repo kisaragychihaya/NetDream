@@ -199,14 +199,17 @@ func (h *composerHost) start() ComposerResult {
 	h.script.setND("composer", h.composerGlobal())
 
 	err := h.script.executeOnClock(runCtx, h.code, h.clock)
+	h.clock.stop()
 	// 运行自己的上下文先结束，才是超时或取消；脚本自己的错误按原话报告。
 	reason := ""
 	switch {
+	case err == nil:
+		reason = ""
 	case h.clock.TimedOut():
 		reason = fmt.Sprintf("运行超时：超过 %s 未完成，已中断", h.timeout)
 	case outer.Err() != nil:
 		reason = "运行已取消"
-	case err != nil:
+	default:
 		reason = err.Error()
 	}
 	// 连接归这次运行所有：脚本结束就全部关掉，它们的 goroutine 与登记表都不外溢。

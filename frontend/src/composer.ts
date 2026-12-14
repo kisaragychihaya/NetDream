@@ -209,7 +209,12 @@ export function runComposer(): void {
   updateResponse({ error: null });
   notifyComposer();
 
-  const channel = new Channel<ComposerEvent>((event) => handleEvent(params, event));
+  let doneReceived = false;
+  const markDoneReceived = (): void => {
+    doneReceived = true;
+  };
+
+  const channel = new Channel<ComposerEvent>((event) => handleEvent(params, event, markDoneReceived));
   channel.onclose = () => {
     if (session.runId !== params.id) return;
     // run 返回即通道关闭；正常收尾已由 done 事件做完，这里只兜住没收到 done
@@ -223,7 +228,7 @@ export function runComposer(): void {
     .then((result: ComposerResult) => {
       if (session.runId !== params.id) return;
       // 没收到 done 事件（或 done 早于返回被丢掉）时，用返回的汇总收尾。
-      if (session.status !== "done") finish(result);
+      if (!doneReceived && !session.stoppedByUser) finish(result);
     })
     .catch((error: unknown) => {
       if (session.runId !== params.id) return;
@@ -256,9 +261,10 @@ function finish(result: ComposerResult): void {
   });
 }
 
-function handleEvent(params: ComposerRunParams, event: ComposerEvent): void {
+function handleEvent(params: ComposerRunParams, event: ComposerEvent, markDoneReceived: () => void): void {
   if (session.runId !== params.id) return;
   if (!stillCurrent()) return;
+  if (session.stoppedByUser && event.type !== "done") return;
   switch (event.type) {
     case "log": {
       const level = event.level === undefined || event.level === "" ? "log" : event.level;
@@ -307,6 +313,7 @@ function handleEvent(params: ComposerRunParams, event: ComposerEvent): void {
       return;
     }
     case "done": {
+      markDoneReceived();
       // 脚本写回的变量无条件覆盖界面的变量表：脚本文本里删掉全部变量时，
       // 空对象也要生效（与 HTTP/连接脚本的 setVars 语义一致）。
       if (event.vars !== undefined) setVars(event.vars);

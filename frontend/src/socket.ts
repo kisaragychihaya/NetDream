@@ -55,6 +55,8 @@ export interface SocketSession {
   kind: RequestKind;
   /** 建立连接时编辑器里的地址，断开时凭它判断编辑器是否已经换了一条请求。 */
   url: string;
+  /** 发起连接的编辑器对象：换条目/载入工作区之后迟到的错误与事件凭它隔离。 */
+  editor: RequestState | null;
   status: SocketStatus;
   log: SocketLogEntry[];
   handshakeHeaders: KeyValue[] | null;
@@ -68,6 +70,7 @@ const session: SocketSession = {
   connId: null,
   kind: "http",
   url: "",
+  editor: null,
   status: "idle",
   log: [],
   handshakeHeaders: null,
@@ -223,6 +226,7 @@ export function connectSocket(): void {
   session.connId = params.id;
   session.kind = kind;
   session.url = params.url;
+  session.editor = request;
   session.status = "connecting";
   session.log = [];
   session.handshakeHeaders = null;
@@ -240,7 +244,12 @@ export function connectSocket(): void {
   });
   notifySocket();
 
-  const channel = new Channel<SocketEvent>((event) => handleEvent(params, event));
+  let closedByEvent = false;
+  const markClosedByEvent = (): void => {
+    closedByEvent = true;
+  };
+
+  const channel = new Channel<SocketEvent>((event) => handleEvent(params, event, markClosedByEvent));
   channel.onclose = () => {
     if (session.connId !== params.id) return;
     // Connect 返回即通道关闭；正常收尾已由 close/error 事件做完，这里只兜住
@@ -255,10 +264,9 @@ export function connectSocket(): void {
     if (session.stoppedByUser) return;
     const message = error instanceof Error ? error.message : String(error);
     // 握手失败会先推一条 error 事件，Connect 的拒绝不再重复记一行。
-    const reported = session.status === "closed";
     session.status = "closed";
-    updateResponse({ error: message });
-    if (!reported) appendLog(systemLine(message, "error"));
+    if (session.editor === getRequest()) updateResponse({ error: message });
+    if (!closedByEvent) appendLog(systemLine(message, "error"));
   });
 }
 
@@ -269,8 +277,8 @@ function listening(name: string): boolean {
   return getRequest().socketEvents.some((item) => item.enabled && item.name.trim() === name);
 }
 
-function handleEvent(params: SocketConnectParams, event: SocketEvent): void {
-  if (session.connId !== params.id) return;
+function handleEvent(params: SocketConnectParams, event: SocketEvent, markClosedByEvent: () => void): void {
+  if (session.connId !== params.id || session.editor !== getRequest()) return;
   switch (event.type) {
     case "open": {
       session.status = "open";
@@ -308,21 +316,26 @@ function handleEvent(params: SocketConnectParams, event: SocketEvent): void {
     case "script": {
       // 脚本执行报告：console 输出、nd.test 结果、错误与写回的变量。
       const report = event.script;
-      if (report !== undefined) handleScriptReport(report);
+      if (report !== undefined) {
+        if (report.error !== "" && scriptPhase(report.phase) === "pre") markClosedByEvent();
+        handleScriptReport(report);
+      }
       return;
     }
     case "error": {
+      markClosedByEvent();
       session.status = "closed";
       const reason = event.reason === undefined || event.reason === "" ? t("socket.connectError") : event.reason;
       const message =
         event.code !== undefined && event.code > 0
           ? t("socket.errorWithCode", { reason, code: event.code })
           : reason;
-      updateResponse({ error: message });
+      if (session.editor === getRequest()) updateResponse({ error: message });
       appendLog(systemLine(message, "error"));
       return;
     }
     case "close": {
+      markClosedByEvent();
       session.status = "closed";
       appendLog(systemLine(closeText(event), "muted"));
       return;
@@ -417,9 +430,10 @@ export function sendSocketMessage(message: {
     ack: message.ack === true,
   }).catch(
     (error: unknown) => {
+      if (session.connId !== connId || session.editor !== getRequest()) return;
       const text = error instanceof Error ? error.message : String(error);
       updateResponse({ error: text });
-      if (session.connId === connId) appendLog(systemLine(text, "error"));
+      appendLog(systemLine(text, "error"));
     },
   );
 }

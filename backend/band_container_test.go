@@ -570,3 +570,47 @@ func TestOpenWorkspaceReadsV1Archive(t *testing.T) {
 		t.Fatalf("v1 读取 = %#v, want %#v", opened.File.Data, want)
 	}
 }
+
+// TestResolveTrustOnceWithoutGlobalCollision verifies that ResolveTrust(fp, false)
+// authorizes that read directly without relying on global trustedOnce state that
+// could be cleared by Untrust or another concurrent open.
+func TestResolveTrustOnceWithoutGlobalCollision(t *testing.T) {
+	useTempConfig(t)
+	signer := newTestIdentity(t, "signer@example.com")
+	installIdentity(t, newTestIdentity(t, "viewer@example.com"))
+
+	path := filepath.Join(t.TempDir(), "once.band")
+	want := testWorkspace()
+	if err := writeBandContainer(path, want, signer, nil, defaultBandContainerLimits()); err != nil {
+		t.Fatalf("writeBandContainer failed: %v", err)
+	}
+
+	opened, err := openWorkspace(path)
+	if err != nil {
+		t.Fatalf("openWorkspace failed: %v", err)
+	}
+	if opened.Trust == nil {
+		t.Fatal("expected trust prompt for unknown signer")
+	}
+
+	// Simulate Untrust clearing global trustedOnce before ResolveTrust runs.
+	IdentityService{}.Untrust(signer.fingerprint())
+
+	file, err := WorkspaceService{}.ResolveTrust(signer.fingerprint(), false)
+	if err != nil {
+		t.Fatalf("ResolveTrust(remember=false) failed: %v", err)
+	}
+	if !file.SignatureTrusted || !reflect.DeepEqual(file.Data, want) {
+		t.Fatalf("unexpected resolved workspace file: %#v", file)
+	}
+
+	// Trust-once must not persist to subsequent opens.
+	reopened, err := openWorkspace(path)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	if reopened.Trust == nil {
+		t.Fatal("trust-once should not persist across opens")
+	}
+	WorkspaceService{}.DismissTrust()
+}

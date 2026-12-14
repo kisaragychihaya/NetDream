@@ -575,3 +575,63 @@ func TestGrpcProtoFilesListNeedsNoServer(t *testing.T) {
 		t.Errorf("full name is %q", echo.FullName)
 	}
 }
+
+// TestGrpcBidiServerClosesWithoutCloseSend verifies that when the server closes a
+// bidirectional stream before the client calls GrpcCloseSend or GrpcDisconnect,
+// GrpcConnect exits promptly instead of deadlocking inside grpcurl's invokeBidi.
+func TestGrpcBidiServerClosesWithoutCloseSend(t *testing.T) {
+	const bidiProto = `syntax = "proto3";
+package biditest;
+message Msg { string text = 1; }
+service BidiService {
+  rpc Chat(stream Msg) returns (stream Msg);
+}
+`
+	dir := t.TempDir()
+	protoPath := filepath.Join(dir, "bidi.proto")
+	if err := os.WriteFile(protoPath, []byte(bidiProto), 0o600); err != nil {
+		t.Fatalf("writing bidi.proto failed: %v", err)
+	}
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening failed: %v", err)
+	}
+	srv := grpc.NewServer()
+	srv.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "biditest.BidiService",
+		HandlerType: (*any)(nil),
+		Streams: []grpc.StreamDesc{{
+			StreamName:    "Chat",
+			ClientStreams: true,
+			ServerStreams: true,
+			Handler: func(_ any, _ grpc.ServerStream) error {
+				// Immediately close the stream from the server side.
+				return nil
+			},
+		}},
+		Metadata: "bidi.proto",
+	}, nil)
+	go srv.Serve(lis)
+	t.Cleanup(srv.Stop)
+
+	sink := newGrpcLog()
+	params := GrpcConnectParams{
+		GrpcListParams: GrpcListParams{
+			Target:     lis.Addr().String(),
+			Plaintext:  true,
+			ProtoFiles: []string{protoPath},
+		},
+		ID:     t.Name(),
+		Method: "biditest.BidiService/Chat",
+	}
+	done := grpcConnectAsync(context.Background(), params, sink)
+
+	if err := waitGrpcConnect(t, done); err != nil {
+		t.Fatalf("GrpcConnect returned %v, want nil", err)
+	}
+	assertClose(t, sink, "OK", "")
+	if _, err := lookupGrpcCall(params.ID); err == nil {
+		t.Error("call is still registered after GrpcConnect returned")
+	}
+}

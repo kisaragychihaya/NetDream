@@ -19,6 +19,8 @@ type scriptClock struct {
 	remaining time.Duration
 	started   time.Time
 	pauses    int
+	gen       uint64
+	stopped   bool
 	expired   bool
 }
 
@@ -31,15 +33,25 @@ func newScriptClock(budget time.Duration, parent *scriptClock, onExpire func()) 
 		remaining: budget,
 		started:   time.Now(),
 	}
-	clock.timer = time.AfterFunc(budget, clock.expire)
+	clock.mu.Lock()
+	clock.startTimerLocked(budget)
+	clock.mu.Unlock()
 	return clock
+}
+
+func (c *scriptClock) startTimerLocked(d time.Duration) {
+	c.gen++
+	gen := c.gen
+	c.timer = time.AfterFunc(d, func() {
+		c.expire(gen)
+	})
 }
 
 // expire 是计时器到点的回调：只在走时状态下才算超时（暂停中到点说明 Pause 与
 // 计时器到期撞在了一起，预算结存已归 remaining，Resume 时会立即重新到点）。
-func (c *scriptClock) expire() {
+func (c *scriptClock) expire(gen uint64) {
 	c.mu.Lock()
-	if c.expired || c.pauses > 0 {
+	if c.stopped || c.expired || c.pauses > 0 || c.gen != gen {
 		c.mu.Unlock()
 		return
 	}
@@ -69,8 +81,11 @@ func (c *scriptClock) budget() time.Duration {
 func (c *scriptClock) Pause() {
 	c.mu.Lock()
 	c.pauses++
-	if c.pauses == 1 && !c.expired {
-		c.timer.Stop()
+	if c.pauses == 1 && !c.expired && !c.stopped {
+		c.gen++
+		if c.timer != nil {
+			c.timer.Stop()
+		}
 		c.remaining -= time.Since(c.started)
 		if c.remaining < 0 {
 			c.remaining = 0
@@ -88,9 +103,9 @@ func (c *scriptClock) Resume() {
 	c.mu.Lock()
 	if c.pauses > 0 {
 		c.pauses--
-		if c.pauses == 0 && !c.expired {
+		if c.pauses == 0 && !c.expired && !c.stopped {
 			c.started = time.Now()
-			c.timer.Reset(c.remaining)
+			c.startTimerLocked(c.remaining)
 		}
 	}
 	parent := c.parent
@@ -103,6 +118,10 @@ func (c *scriptClock) Resume() {
 // stop 结束时钟（运行结束）：之后不再触发超时，Pause/Resume 照常安全。
 func (c *scriptClock) stop() {
 	c.mu.Lock()
-	c.timer.Stop()
+	c.stopped = true
+	c.gen++
+	if c.timer != nil {
+		c.timer.Stop()
+	}
 	c.mu.Unlock()
 }

@@ -32,6 +32,8 @@ export interface ConfirmDialogHandlers {
 export interface ConfirmDialog {
   /** 按给定配置打开；对话框已经打开时忽略新的触发。 */
   open: (options: ConfirmDialogOptions) => void;
+  /** 对话框是否正在显示。 */
+  isOpen: () => boolean;
 }
 
 const DEFAULT_NOTE_KEY = "dialog.unsavedNote";
@@ -157,5 +159,6 @@ export function mountConfirmDialog(handlers: ConfirmDialogHandlers): ConfirmDial
       overlay.hidden = false;
       saveButton.focus();
     },
+    isOpen: () => shown,
   };
 }

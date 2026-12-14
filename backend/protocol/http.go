@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -153,7 +154,9 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 	}
 
 	if isEventStream(resp.Header) {
-		expire.Stop()
+		if !expire.Stop() && timedOut.Load() {
+			return HTTPResponse{}, fmt.Errorf("request failed: %w", context.DeadlineExceeded)
+		}
 		return streamEvents(resp.Body, meta, emit, start)
 	}
 
@@ -176,7 +179,7 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 // deadlineCause reports err as the deadline it came from once the request's
 // own timeout fired, so a plain response reads as the timeout it always was.
 func deadlineCause(err error, timedOut bool) error {
-	if timedOut {
+	if timedOut && errors.Is(err, context.Canceled) {
 		return context.DeadlineExceeded
 	}
 	return err
@@ -388,10 +391,14 @@ func writeFormFile(w *multipart.Writer, f FormField) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("building the multipart body: %w", err)
 	}
-	if _, err := io.Copy(part, r); err != nil {
+	written, err := io.Copy(part, io.LimitReader(r, maxBinaryBytes+1))
+	if err != nil {
 		return fail(err)
 	}
-	return info.Size(), nil
+	if written > maxBinaryBytes {
+		return 0, fmt.Errorf("form-data 文件字段 %q 的 %s 超过 %d MiB 上限", f.Key, f.FilePath, maxBinaryBytes>>20)
+	}
+	return written, nil
 }
 
 // sniffContentType reports what the start of a part looks like, without

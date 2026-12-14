@@ -21,9 +21,6 @@ import type {
 } from "./mygo";
 import { WorkspaceService } from "./mygo";
 
-export const STORAGE_KEY = "netdream.request";
-const SAVE_DELAY_MS = 300;
-
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 export type Method = (typeof METHODS)[number];
 
@@ -280,7 +277,6 @@ export function updateRequest(mutate?: (state: RequestState) => void): void {
   // 改东西，保存守卫与在途保存都要看得见。还没入册的新请求保持原语义——
   // 执行过一次、进了列表之后才开始算改动。
   if (currentEntryRegistered()) markWorkspaceDirty();
-  scheduleSave();
   notify();
 }
 
@@ -347,6 +343,13 @@ let streamChannel: Channel<SSEMessage> | null = null;
 
 export function setStreamChannel(channel: Channel<SSEMessage> | null): void {
   streamChannel = channel;
+}
+
+export function closeStreamChannel(): void {
+  const channel = streamChannel;
+  if (channel === null) return;
+  streamChannel = null;
+  channel.close();
 }
 
 // stopStream closes the channel the page handed to Send: the Go side cancels
@@ -469,33 +472,12 @@ export function pushStreamEvent(event: SSEEvent): void {
   scheduleFlush();
 }
 
-let saveTimer: number | undefined;
-
-function scheduleSave(): void {
-  if (saveTimer !== undefined) window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    saveTimer = undefined;
-    save();
-  }, SAVE_DELAY_MS);
-}
-
-function save(): void {
-  try {
-    // 响应示例里的响应体可能有 10MiB，只属于工作区里的请求条目：不进
-    // localStorage 预览快照，否则一条示例就可能撑满配额、把快照写坏。
-    // 读的时候仍按旧格式解析（老快照里的 examples 照样认得）。
-    const { examples: _examples, ...snapshot } = request;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Storage can be disabled or full; the page keeps working without it.
-  }
-}
-
 /* ---- 工作区脏状态 ---- */
 
 // 变量随工作区落盘，所以改变量也是改工作区；保存成功时由 main.ts 清脏。
 // Go 侧凭这个状态决定用户点窗口 X 时是直接关窗还是先问页面。
 let workspaceDirty = false;
+let dirtyChain: Promise<unknown> = Promise.resolve();
 
 // 工作区版本号：每次改动与每次清脏都推进。保存开始时记下它，写完时只有
 // 版本没变才清脏——保存期间又改了东西，工作区仍然算脏。
@@ -513,9 +495,14 @@ export function getWorkspaceRevision(): number {
 export function setWorkspaceDirty(dirty: boolean): void {
   if (workspaceDirty === dirty) return;
   workspaceDirty = dirty;
-  void WorkspaceService.setDirty(dirty).catch(() => {
-    // 推给 Go 只影响关窗时的询问，推送失败不影响页面内的状态。
-  });
+  dirtyChain = dirtyChain
+    .then(
+      () => WorkspaceService.setDirty(dirty),
+      () => WorkspaceService.setDirty(dirty),
+    )
+    .catch(() => {
+      // 推给 Go 只影响关窗时的询问，推送失败不影响页面内的状态。
+    });
 }
 
 /**
@@ -641,55 +628,6 @@ function textList(value: unknown): string[] {
   return items;
 }
 
-function hydrateRows(value: unknown, createBlank: () => KVRow): KVRow[] {
-  if (!Array.isArray(value)) return [createBlank()];
-  const rows: KVRow[] = [];
-  for (const item of value) {
-    if (!isRecord(item)) continue;
-    rows.push({
-      key: text(item.key),
-      value: text(item.value),
-      description: text(item.description),
-      enabled: flag(item.enabled, true),
-    });
-  }
-  return rows;
-}
-
-function hydrateFormRows(value: unknown): FormRow[] {
-  if (!Array.isArray(value)) return [emptyFormRow()];
-  const rows: FormRow[] = [];
-  for (const item of value) {
-    if (!isRecord(item)) continue;
-    rows.push({
-      key: text(item.key),
-      value: text(item.value),
-      contentType: text(item.contentType),
-      description: text(item.description),
-      enabled: flag(item.enabled, true),
-      // 旧快照没有这两个字段：一律回落到文本行。
-      kind: oneOf(item.kind, FORM_FIELD_KINDS, "text"),
-      filePath: text(item.filePath),
-    });
-  }
-  return rows;
-}
-
-function hydrateAssertions(value: unknown): AssertionRule[] {
-  if (!Array.isArray(value)) return [];
-  const rules: AssertionRule[] = [];
-  for (const item of value) {
-    if (!isRecord(item)) continue;
-    rules.push({
-      id: text(item.id) || newRuleId(),
-      enabled: flag(item.enabled, true),
-      type: oneOf(item.type, ASSERTION_TYPE_IDS, "statusEquals"),
-      value: text(item.value),
-    });
-  }
-  return rules;
-}
-
 function requestKind(value: unknown): RequestKind {
   return oneOf(value, REQUEST_KINDS, "http");
 }
@@ -725,94 +663,11 @@ function hydrateSocketEvents(value: unknown): SavedSocketEvent[] {
   return events;
 }
 
-function hydrateExamples(value: unknown): SavedExample[] {
-  if (!Array.isArray(value)) return [];
-  const examples: SavedExample[] = [];
-  for (const item of value) {
-    if (!isRecord(item) || !isRecord(item.response)) continue;
-    examples.push({
-      id: text(item.id) || newId(),
-      name: text(item.name),
-      savedAt: typeof item.savedAt === "number" && Number.isFinite(item.savedAt) ? item.savedAt : 0,
-      response: item.response as unknown as SavedExample["response"],
-    });
-  }
-  return examples;
-}
-
-function hydrate(source: Record<string, unknown>): RequestState {
-  const auth = isRecord(source.auth) ? source.auth : {};
-  return {
-    kind: requestKind(source.kind),
-    method: oneOf(source.method, METHODS, "GET"),
-    url: text(source.url),
-    params: hydrateRows(source.params, emptyRow),
-    headers: hydrateRows(source.headers, emptyRow),
-    pathParams: hydrateRows(source.pathParams, emptyRow),
-    bodyType: oneOf(source.bodyType, BODY_TYPES, "none"),
-    formData: hydrateFormRows(source.formData),
-    urlEncoded: hydrateRows(source.urlEncoded, emptyRow),
-    raw: text(source.raw),
-    rawType: oneOf(source.rawType, RAW_TYPES, "json"),
-    binaryPath: text(source.binaryPath),
-    auth: {
-      type: oneOf(auth.type, AUTH_TYPES, "none"),
-      username: text(auth.username),
-      password: text(auth.password),
-      token: text(auth.token),
-    },
-    cookies: hydrateRows(source.cookies, emptyRow),
-    timeout: wholeNumber(source.timeout),
-    http2: flag(source.http2, false),
-    http3: http3Mode(source.http3),
-    assertions: hydrateAssertions(source.assertions),
-    messages: hydrateMessages(source.messages),
-    socketProtocol: text(source.socketProtocol),
-    socketEvents: hydrateSocketEvents(source.socketEvents),
-    socketIOVersion: text(source.socketIOVersion),
-    socketIOPath: text(source.socketIOPath),
-    grpcMethod: text(source.grpcMethod),
-    grpcPlaintext: flag(source.grpcPlaintext, true),
-    grpcTlsSkipVerify: flag(source.grpcTlsSkipVerify, false),
-    grpcServerName: text(source.grpcServerName),
-    grpcProtoFiles: textList(source.grpcProtoFiles),
-    grpcImportPaths: textList(source.grpcImportPaths),
-    preScript: text(source.preScript),
-    postScript: text(source.postScript),
-    sendScript: text(source.sendScript),
-    receiveScript: text(source.receiveScript),
-    markdown: text(source.markdown),
-    composerScript: text(source.composerScript),
-    examples: hydrateExamples(source.examples),
-  };
-}
-
 export function applyRequest(next: RequestState): void {
   request = next;
   syncedURL = null;
   syncPathParams();
-  scheduleSave();
   notify();
-}
-
-export function loadSavedRequest(): void {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    raw = null;
-  }
-  let next = defaultRequest();
-  if (raw) {
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = null;
-    }
-    if (isRecord(parsed)) next = hydrate(parsed);
-  }
-  applyRequest(next);
 }
 
 // {{var}} 是后端变量替换语法，不是路径占位符：交替式先整体吞掉双花括号段，
@@ -1054,8 +909,8 @@ export function loadWorkspace(file: WorkspaceFile): void {
   const first = workspace.entries[0];
   if (first === undefined) {
     workspace.currentId = null;
+    applyRequest(defaultRequest());
     clearWorkspaceDirty();
-    notify();
     return;
   }
   workspace.currentId = first.id;
@@ -1187,9 +1042,8 @@ export function renameEntry(id: string, name: string): void {
 }
 
 /**
- * 给当前文档（Markdown 文档 / Composer 编排）改名。文档还没入册时（典型：应用
- * 重启后会话从本地快照恢复、内存工作区是空的）先收编成一条新条目再改，名字
- * 不再静默丢失。
+ * 给当前文档（Markdown 文档 / Composer 编排）改名。文档还没入册时（当前内存工作区
+ * 为空）先收编成一条新条目再改，名字不静默丢失。
  */
 export function renameCurrentDocument(name: string): void {
   if (request.kind !== "markdown" && request.kind !== "composer") return;
@@ -1413,11 +1267,3 @@ export function snapshotCurrent(): SavedRequest {
     examples: state.examples.map((example) => ({ ...example })),
   };
 }
-
-window.addEventListener("beforeunload", () => {
-  if (saveTimer !== undefined) {
-    window.clearTimeout(saveTimer);
-    saveTimer = undefined;
-    save();
-  }
-});

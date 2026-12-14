@@ -46,7 +46,7 @@ frontend/
     main.ts            # 入口：装配各模块；按编辑器 kind 切换 HTTP / Socket 视图
     monacoSetup.ts     # Monaco 按需装配：loadMonaco() 动态加载裁剪后的编辑器 + worker 注册 + nd API 补全库（extraLib）
     monacoContributions.ts # Monaco 保留的 contribution 清单（副作用导入，见「脚本编辑器」）
-    state.ts           # 请求/响应/工作区/变量状态 + SSE 事件合帧与保留上限 + localStorage 持久化 + 事件
+    state.ts           # 请求/响应/工作区/变量状态（纯内存，不落 localStorage）+ SSE 事件合帧与保留上限 + 事件
     socket.ts          # SocketSession（连接状态/日志）+ connect/send/disconnect 动作
     grpc.ts            # GrpcSession（调用状态/日志/元数据/trailer）+ grpcCall/sendGrpcMessage/closeGrpcSend/disconnectGrpc + 方法表
     composer.ts        # ComposerSession（运行状态/控制台行/汇总）+ runComposer/stopComposer（事件→日志映射、变量写回、执行隔离）
@@ -1008,9 +1008,9 @@ HTTP/3 的 `force` 同样共用一个包级 transport（QUIC 连接池跨请求�
   用户在执行前确认；**例外**：v2 已验签且签名者已获信任（含「信任一次」）的工作区
   身份已密码学确认，`signatureTrusted=true`（后端 WorkspaceFile 字段），脚本直接放行。
 - `ResponseState` 追加脚本产物（不持久化）：`scriptLogs/scriptTests/preScriptError/postScriptError`。
-- 订阅-通知（简单 emitter）；请求字段变更即写入 `localStorage["netdream.request"]`（防抖 300ms）。
-  快照**不含 `examples`**：响应示例可能带 ≤10MiB 的响应体，一条就能把配额撑满、把快照写坏；
-  示例只随工作区落进 .band。读取仍按旧格式解析——老快照里带着 examples 也认得。
+- 订阅-通知（简单 emitter）；**工作区、请求草稿与变量均不持久化到 `localStorage`**
+  （每次启动工作区与编辑器都留空，避免凭据/请求隐私泄露与跳过脚本信任；启动时
+  还会清理旧版本遗留的 `netdream.request` 与 `netdream.vars`）。
 - 响应与断言结果**不**持久化；脚本产物（日志/测试/错误）同样不持久化；
   Socket 会话（日志/连接状态）也不持久化。
 - `newRequest(kind)` 按类型重置编辑器；`newMarkdownDocument()` / `newComposerDocument()`
@@ -1022,7 +1022,7 @@ HTTP/3 的 `force` 同样共用一个包级 transport（QUIC 连接池跨请求�
   **markdown/composer 返回空串**（无 URL 可推导，界面按当前语言给「未命名文档/编排」，
   与工作区空名的显示约定一致）。
 - `renameCurrentDocument(name)`（原 renameCurrentMarkdown，markdown/composer 通用）：
-  给当前文档/编排改名；currentId 为 null 时（重启后会话恢复、内存工作区为空）先
+  给当前文档/编排改名；currentId 为 null 时（当前内存工作区为空）先
   `upsertEntry(snapshotCurrent())` 收编成新条目再改，名字不静默丢失。
 
 ### socket.ts
@@ -1215,7 +1215,7 @@ export function runAssertions(rules: AssertionRule[], res: APIResponse): Asserti
 
 ### 工作区（前端）
 
-- `WorkspaceState`（state.ts，**不**进 localStorage 编辑器存档）：
+- `WorkspaceState`（state.ts，**纯内存、不进 `localStorage`**，启动时工作区留空）：
   `name: string`、`path: string | null`、`entries: SavedRequest[]`（生成类型）、
   `folders: SavedFolder[]`（请求树的分组，生成类型）、
   `currentId: string | null`（编辑器当前对应的条目 id；null = 未保存的新请求）、
@@ -1240,7 +1240,7 @@ export function runAssertions(rules: AssertionRule[], res: APIResponse): Asserti
   见 state.ts 节：HTTP `METHOD host/path`、WS `WS host/path`、TCP `TCP host:port`，
   截断 40 字符）。
 - state.ts 需导出 `applyRequest(next: RequestState)`：整体替换编辑器状态 +
-  syncPathParams + scheduleSave + notify（loadSavedRequest / loadEntry 共用）；kind 切换
+  syncPathParams + notify（`loadWorkspace` / `newWorkspace` / `loadEntry` 共用）；kind 切换
   由 main.ts 联动（响应区两组 hidden、页签集、urlBar）并调 socket.ts 的「切换先断开」。
 - 自动入册：**发送一开始就把发送时的条目快照 `upsertEntry` 一次**（`snapshotCurrent()`
   与 `buildRequest()` 同时取），之后 open、流事件、完成、失败、手动停止都**不再碰工作区**
@@ -1305,7 +1305,7 @@ export function runAssertions(rules: AssertionRule[], res: APIResponse): Asserti
   `nd.vars`、请求头、请求体，改写 URL/请求，再由后端附上 Basic/Bearer 发出——一份
   文件就足以把变量里的凭据送到任意地址（连接脚本的预连接钩子同理能改写连接地址）。
   所以 `loadWorkspace` 时 `scriptsTrusted =
-  !workspaceHasScripts() || file.signatureTrusted`（**本地恢复的会话与 `newWorkspace` 恒
+  !workspaceHasScripts() || file.signatureTrusted`（**初始空工作区与 `newWorkspace` 恒
   可信**，没有脚本的工作区不受影响；**v2 已验签且签名者已获信任——含「信任一次」——的
   工作区也直接可信**，身份已经密码学确认过，v1 与未签名 v2 不在其列），`send()` 在带
   脚本的请求真正发出前检查 `scriptsTrustedInWorkspace()`，

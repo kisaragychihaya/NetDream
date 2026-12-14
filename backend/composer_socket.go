@@ -33,6 +33,7 @@ type composerSockets struct {
 	mu    sync.Mutex
 	next  int
 	conns map[int]*composerSocket
+	wg    sync.WaitGroup
 }
 
 // newComposerSockets is an empty registry; only Run's own host has one.
@@ -63,11 +64,13 @@ func (s *composerSockets) all() []*composerSocket {
 	return out
 }
 
-// closeAll ends every connection the run still has open.
+// closeAll ends every connection the run still has open and waits for their
+// goroutines to unwind before the run finishes.
 func (s *composerSockets) closeAll() {
 	for _, handle := range s.all() {
 		handle.close()
 	}
+	s.wg.Wait()
 }
 
 // composerSocket is one connection a run opened in the background: protocol's
@@ -81,9 +84,11 @@ type composerSocket struct {
 	target string
 	// id is the connection's id in protocol's registry.
 	id string
-	// ctx is the run's lifetime: a script blocked in receive has to wake up when
-	// the run ends.
-	ctx context.Context
+	// ctx is the socket's lifetime (derived from the run's ctx): a script blocked
+	// in receive wakes up when the run ends, and early close() aborts Connect
+	// even before protocol registers the connection id.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// mu guards the buffer: push runs on the connection's goroutine, the pull
 	// methods run on the script's.
@@ -189,11 +194,13 @@ func (h *composerHost) keyValuePairs(value goja.Value) []KeyValue {
 // dial runs in the background and its outcome arrives as an event, so a failure
 // is something receive reports rather than a thrown script error.
 func (h *composerHost) openSocket(kind, target string, opts composerSocketOptions) *composerSocket {
+	sockCtx, sockCancel := context.WithCancel(h.ctx)
 	handle := &composerSocket{
 		host:   h,
 		kind:   kind,
 		target: target,
-		ctx:    h.ctx,
+		ctx:    sockCtx,
+		cancel: sockCancel,
 		signal: make(chan struct{}, 1),
 	}
 	seq := h.sockets.add(handle)
@@ -201,7 +208,9 @@ func (h *composerHost) openSocket(kind, target string, opts composerSocketOption
 	// 登记表就不会撞上别的连接。
 	handle.id = fmt.Sprintf("composer-%s-%d", h.id, seq)
 
+	h.sockets.wg.Add(1)
 	go func() {
+		defer h.sockets.wg.Done()
 		defer handle.finish()
 		_ = protocol.Connect(handle.ctx, composerSocketConnectParams(kind, handle.id, target, opts), composerSocketSink{handle: handle})
 	}()
@@ -317,6 +326,9 @@ func (s *composerSocket) close() {
 	s.mu.Unlock()
 	if !first {
 		return
+	}
+	if s.cancel != nil {
+		s.cancel()
 	}
 	s.wake()
 	protocol.Disconnect(s.id)

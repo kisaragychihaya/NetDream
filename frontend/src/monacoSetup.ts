@@ -403,41 +403,43 @@ let loading: Promise<MonacoApi> | null = null;
  */
 export function loadMonaco(): Promise<MonacoApi> {
   if (monacoApi !== null) return Promise.resolve(monacoApi);
-  loading ??= (async () => {
-    // worker 标签：javascript 也交给 ts worker，它同时提供 JS 的补全与校验。
-    const environment = {
-      getWorker(_workerId: string, label: string): Worker {
-        return label === "typescript" || label === "javascript" ? new TypeScriptWorker() : new EditorWorker();
-      },
-    };
-    (self as unknown as { MonacoEnvironment: typeof environment }).MonacoEnvironment = environment;
+  const promise =
+    loading ??
+    (loading = (async () => {
+      // worker 标签：javascript 也交给 ts worker，它同时提供 JS 的补全与校验。
+      const environment = {
+        getWorker(_workerId: string, label: string): Worker {
+          return label === "typescript" || label === "javascript" ? new TypeScriptWorker() : new EditorWorker();
+        },
+      };
+      (self as unknown as { MonacoEnvironment: typeof environment }).MonacoEnvironment = environment;
 
-    const api = await import("monaco-editor/editor/editor.api.js");
-    // 语言服务声明装在 languages/features/typescript/register.js，
-    // language/typescript/monaco.contribution.js 只是它的再导出（那一层没有类型
-    // 声明，所以直接从有 d.ts 的路径拿 javascriptDefaults / ScriptTarget）。
-    // contribution 与 JS 语法高亮都在 monacoContributions 里一起拉。
-    const [, typescript] = await Promise.all([
-      import("./monacoContributions"),
-      import("monaco-editor/languages/features/typescript/register.js"),
-    ]);
+      const api = await import("monaco-editor/editor/editor.api.js");
+      // 语言服务声明装在 languages/features/typescript/register.js，
+      // language/typescript/monaco.contribution.js 只是它的再导出（那一层没有类型
+      // 声明，所以直接从有 d.ts 的路径拿 javascriptDefaults / ScriptTarget）。
+      // contribution 与 JS 语法高亮都在 monacoContributions 里一起拉。
+      const [, typescript] = await Promise.all([
+        import("./monacoContributions"),
+        import("monaco-editor/languages/features/typescript/register.js"),
+      ]);
 
-    typescript.javascriptDefaults.setCompilerOptions({
-      target: typescript.ScriptTarget.ES2020,
-      allowJs: true,
-      allowNonTsExtensions: true,
-      checkJs: false,
-      noEmit: true,
-    });
-    typescript.javascriptDefaults.addExtraLib(ND_API_DTS, "netdream-nd.d.ts");
+      typescript.javascriptDefaults.setCompilerOptions({
+        target: typescript.ScriptTarget.ES2020,
+        allowJs: true,
+        allowNonTsExtensions: true,
+        checkJs: false,
+        noEmit: true,
+      });
+      typescript.javascriptDefaults.addExtraLib(ND_API_DTS, "netdream-nd.d.ts");
 
-    api.editor.setTheme(monacoTheme());
-    monacoApi = api;
-    return api;
-  })();
-  return loading.catch((error: unknown) => {
+      api.editor.setTheme(monacoTheme());
+      monacoApi = api;
+      return api;
+    })());
+  return promise.catch((error: unknown) => {
     // 加载失败（构建缺 chunk 等）：下次 ensure 重试，别把失败永久缓存。
-    loading = null;
+    if (loading === promise) loading = null;
     throw error;
   });
 }

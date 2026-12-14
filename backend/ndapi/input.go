@@ -63,6 +63,9 @@ func (run *Run) InputGlobal() func(goja.FunctionCall) goja.Value {
 		if err != nil {
 			var aborted *AbortError
 			if errors.As(err, &aborted) {
+				if aborted.Canceled && run.clock != nil && run.clock.TimedOut() {
+					aborted = &AbortError{Canceled: false}
+				}
 				// 运行被取消：走 vm 中断的同一套报告路径（见 crypto 的 pbkdf2）。
 				panic(aborted)
 			}

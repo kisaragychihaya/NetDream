@@ -48,6 +48,7 @@ import {
 import {
   addFolder,
   buildRequest,
+  closeStreamChannel,
   deleteEntry,
   deleteFolder,
   emptyRow,
@@ -59,7 +60,6 @@ import {
   getWorkspaceRevision,
   isWorkspaceDirty,
   loadEntry,
-  loadSavedRequest,
   loadWorkspace,
   moveRequest,
   newComposerDocument,
@@ -296,7 +296,7 @@ async function send(): Promise<void> {
   inFlight = execution;
 
   const channel = new Channel<SSEMessage>((message) => {
-    if (!stillCurrent(execution)) return;
+    if (!stillCurrent(execution) || getResponse().stopped) return;
     if (message.open) {
       updateResponse({ streaming: true, open: message.open, response: null, events: [] });
     } else if (message.event) {
@@ -335,6 +335,10 @@ async function send(): Promise<void> {
     // 已经切到别的请求（或另一个工作区）：这次执行的结果不进界面，也绝不写工作区
     // ——它的请求在发送时就已经入册了。
     if (!current) return;
+    if (getResponse().stopped) {
+      updateResponse({ sending: false, streaming: false });
+      return;
+    }
     // 脚本写回的变量覆盖界面的变量表。后端保证无脚本时原样返回快照，
     // 所以带脚本时无条件下发——脚本删掉全部变量时空对象也要生效。
     if (execution.hasScripts || Object.keys(response.vars).length > 0) setVars(response.vars);
@@ -458,11 +462,15 @@ async function ensureIdentityUnlocked(): Promise<boolean> {
   return true;
 }
 
+let workspaceOpenBusy = false;
+
 // 打开的 v2 .band 由未知身份签名时，后端只解到 header 就挂起等用户答复：
 // 「信任一次 / 信任公钥」走 resolveTrust 拿回 WorkspaceFile，「取消」走
 // dismissTrust 丢弃挂起的读盘（不加载）。
 const bandTrustDialog = mountBandTrustDialog({
   resolve: (fingerprint, remember) => {
+    if (workspaceOpenBusy) return;
+    workspaceOpenBusy = true;
     void (async () => {
       try {
         const file = await WorkspaceService.resolveTrust(fingerprint, remember);
@@ -470,6 +478,8 @@ const bandTrustDialog = mountBandTrustDialog({
       } catch (error) {
         // 指纹对不上（挂起槽已被别的读盘换掉）或读取失败：中止加载，让用户重开。
         reportWorkspaceError(error);
+      } finally {
+        workspaceOpenBusy = false;
       }
     })();
   },
@@ -479,6 +489,17 @@ const bandTrustDialog = mountBandTrustDialog({
     });
   },
 });
+
+function hasBlockingWorkspaceModal(): boolean {
+  return (
+    workspaceOpenBusy ||
+    bandTrustDialog.isOpen() ||
+    firstRunDialog.isOpen() ||
+    saveDialog.isOpen() ||
+    confirmDialog.isOpen() ||
+    passphraseDialog.isOpen()
+  );
+}
 
 function startNewWorkspace(): void {
   clearWorkspaceError();
@@ -506,9 +527,9 @@ function handleOpenResult(result: WorkspaceOpen): void {
 }
 
 async function openWorkspace(): Promise<void> {
-  // 信任弹窗挂着时又触发打开：忽略这次（后端只留得下一份挂起的读盘，第二次
-  // 打开会把第一份换掉，正在显示的指纹就对不上了）。
-  if (bandTrustDialog.isOpen()) return;
+  // 信任弹窗/首次运行/保存/口令弹窗挂着或已有打开操作在途时，忽略这次打开。
+  if (hasBlockingWorkspaceModal()) return;
+  workspaceOpenBusy = true;
   try {
     handleOpenResult(await WorkspaceService.open());
   } catch (error) {
@@ -527,6 +548,8 @@ async function openWorkspace(): Promise<void> {
       // 回查身份失败时保留原始打开报错。
     }
     reportWorkspaceError(error);
+  } finally {
+    workspaceOpenBusy = false;
   }
 }
 
@@ -544,13 +567,14 @@ function dropOntoFormField(x: number, y: number, paths: string[]): boolean {
 
 // 拖入的 .band：mygo 原生拖放投递绝对路径，按路径读盘，「保存」直接写回原文件。
 async function openDroppedWorkspace(paths: string[]): Promise<void> {
-  // 信任弹窗挂着时忽略新的拖入（同 openWorkspace：挂起槽只留一份读盘）。
-  if (bandTrustDialog.isOpen()) return;
+  // 信任弹窗/阻塞弹窗挂着或已有打开操作在途时忽略新的拖入（同 openWorkspace）。
+  if (hasBlockingWorkspaceModal()) return;
   const path = paths.find((item) => item.toLowerCase().endsWith(".band"));
   if (path === undefined) {
     reportWorkspaceError(new Error(t("sidebar.droppedNotBand")));
     return;
   }
+  workspaceOpenBusy = true;
   try {
     handleOpenResult(await WorkspaceService.openPath(path));
   } catch (error) {
@@ -569,6 +593,8 @@ async function openDroppedWorkspace(paths: string[]): Promise<void> {
       // 回查身份失败时保留原始打开报错。
     }
     reportWorkspaceError(error);
+  } finally {
+    workspaceOpenBusy = false;
   }
 }
 
@@ -593,6 +619,7 @@ async function performSave(forceSaveAs: boolean): Promise<boolean> {
   try {
     // 设了主口令且尚未解锁时先解锁，才能在保存时给工作区签名。
     if (!(await ensureIdentityUnlocked())) return false;
+    if (getWorkspaceGeneration() !== generation) return false;
     // 有 path 直接用；没有（或用户点了「另存为」）先挑位置。AskSavePath 只挑位置，
     // 加密与否在后面的保存选项弹窗里定。
     const current = getWorkspace().path;
@@ -611,8 +638,9 @@ async function performSave(forceSaveAs: boolean): Promise<boolean> {
       // 只有写回当前这份文件才谈得上「沿用原信封」（后端按路径记着它）。
       canReuse: encrypted && path === current,
     });
-    // 用户在保存选项里取消了：不写盘。
+    // 用户在保存选项里取消了，或弹窗期间工作区被换掉：不写盘。
     if (options === null) return false;
+    if (getWorkspaceGeneration() !== generation) return false;
     await WorkspaceService.save(path, workspaceData(), options);
     // 对话框开着时工作区被换掉的话，别把新工作区绑到刚写的文件上。
     if (getWorkspaceGeneration() === generation) {
@@ -632,11 +660,11 @@ async function performSave(forceSaveAs: boolean): Promise<boolean> {
   }
 }
 
-loadSavedRequest();
-
-// 变量改为随工作区（.band 内的 vars.json）保存后，清掉旧版本留在本地的快照。
+// 工作区、请求草稿与变量均不落 localStorage（启动时工作区始终留空，避免隐私泄露
+// 与跳过脚本信任），启动时清掉旧版本留在本地的快照。
 try {
   localStorage.removeItem("netdream.vars");
+  localStorage.removeItem("netdream.request");
 } catch {
   // 存储被禁用时没有可清理的东西。
 }
@@ -936,14 +964,13 @@ function syncEditor(): void {
     stopGrpcIfActive();
     // 编排跑在后台且结果只写当前条目：换了编辑器就停掉，迟到的事件按运行号丢弃。
     stopComposerIfActive();
-    // 在途的 HTTP/SSE 请求属于上一个编辑器：断开通道联系后它的回调自行丢弃，
-    // 停止按钮也只作用于当前编辑器的那次执行。后台执行不再碰工作区（请求在
-    // 发送时就入册了），所以晚到的完成既不改界面也不写别的请求/工作区。
+    // 在途的 HTTP/SSE 请求属于上一个编辑器：关闭通道（停止后台流并撤回 nd.input）
+    // 并断开句柄联系，同时清空旧响应，避免上一条请求的响应污染新条目。
     if (inFlight !== null && inFlight.editor !== request) {
       inFlight = null;
-      setStreamChannel(null);
-      resetResponse();
+      closeStreamChannel();
     }
+    resetResponse();
   }
   if (request.kind === currentKind) return;
   currentKind = request.kind;
@@ -972,6 +999,7 @@ subscribeSocket(() => {
   const status = session.status;
   if (status === lastSocketStatus) return;
   lastSocketStatus = status;
+  if (session.editor !== getRequest()) return;
   if (status === "open") {
     rememberCurrentRequest();
     return;
@@ -1006,6 +1034,7 @@ subscribeGrpc(() => {
 // 纯浏览器调试环境没有原生拖放（onFileDrop 会抛），订阅不上不影响其余界面。
 try {
   onFileDrop((drop) => {
+    if (firstRunDialog.isOpen() || passphraseDialog.isOpen()) return;
     if (dropOntoFormField(drop.x, drop.y, drop.paths)) return;
     void openDroppedWorkspace(drop.paths);
   });

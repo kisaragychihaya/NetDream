@@ -74,6 +74,7 @@ export function mountGrpcMethods(host: HTMLElement): () => void {
 
   let loading = false;
   let error: string | null = null;
+  let fetchToken = 0;
 
   const selectedKey = (): string => getRequest().grpcMethod.trim();
 
@@ -89,27 +90,21 @@ export function mountGrpcMethods(host: HTMLElement): () => void {
         return;
       }
     }
+    const mine = ++fetchToken;
     loading = true;
     error = null;
     draw();
     const editor = getRequest();
     void GrpcService.list(grpcListParams())
       .then((services) => {
+        if (mine !== fetchToken || getRequest() !== editor) return;
         loading = false;
-        // 换条目后迟到的结果不写进当前界面（方法表也不被它污染）。
-        if (getRequest() !== editor) {
-          draw();
-          return;
-        }
         setGrpcMethods(services.flatMap((service) => service.methods));
         draw();
       })
       .catch((failure: unknown) => {
+        if (mine !== fetchToken || getRequest() !== editor) return;
         loading = false;
-        if (getRequest() !== editor) {
-          draw();
-          return;
-        }
         error = failure instanceof Error ? failure.message : String(failure);
         draw();
       });
@@ -171,9 +166,24 @@ export function mountGrpcMethods(host: HTMLElement): () => void {
 
   draw();
 
+  let lastEditor = getRequest();
   let lastSelection = selectedKey();
   let lastMethods = getGrpcMethods();
   const sync = (): void => {
+    const currentEditor = getRequest();
+    if (currentEditor !== lastEditor) {
+      lastEditor = currentEditor;
+      fetchToken += 1;
+      loading = false;
+      error = null;
+      lastSelection = selectedKey();
+      if (getGrpcMethods().length > 0) {
+        setGrpcMethods([]);
+        lastMethods = getGrpcMethods();
+      }
+      draw();
+      return;
+    }
     const selection = selectedKey();
     // 方法表或选中的方法变了才重画列表；同一份列表里的输入不该被换掉。
     if (getGrpcMethods() !== lastMethods || selection !== lastSelection) {

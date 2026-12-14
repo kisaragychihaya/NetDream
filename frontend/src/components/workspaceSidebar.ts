@@ -4,6 +4,7 @@ import {
   emptyRow,
   getVars,
   getWorkspace,
+  getWorkspaceGeneration,
   setVars,
   subscribe,
   subscribeVars,
@@ -90,6 +91,8 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
   host.textContent = "";
 
   let editing = false;
+  let editingGeneration = -1;
+  let cancelRename: (() => void) | null = null;
   let lastStructure = "";
   let lastCurrent: string | null = null;
   let menuRoot: HTMLElement | null = null;
@@ -267,6 +270,8 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
   const beginRename = (anchor: HTMLElement, value: string, apply: (name: string) => void): void => {
     if (editing) return;
     editing = true;
+    const startGen = getWorkspaceGeneration();
+    editingGeneration = startGen;
     const input = document.createElement("input");
     input.type = "text";
     input.className = "ws-edit";
@@ -282,8 +287,10 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
       if (done) return;
       done = true;
       editing = false;
+      cancelRename = null;
+      const sameWorkspace = getWorkspaceGeneration() === startGen;
       const next = input.value.trim();
-      const accepted = commit && next !== "";
+      const accepted = sameWorkspace && commit && next !== "";
       // Restore the label in place: redrawing here would take the button under
       // the pointer away before its click lands.
       anchor.textContent = accepted ? next : value;
@@ -291,6 +298,7 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
       if (accepted && next !== value) apply(next);
       else sync();
     };
+    cancelRename = () => finish(false);
 
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -658,7 +666,11 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
   };
 
   const sync = (): void => {
-    if (editing) return;
+    if (editing) {
+      if (getWorkspaceGeneration() === editingGeneration) return;
+      cancelRename?.();
+      if (editing) return;
+    }
     const state = getWorkspace();
     if (structure() !== lastStructure) {
       draw();

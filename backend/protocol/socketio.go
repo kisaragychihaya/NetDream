@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -64,6 +65,17 @@ func (c *socketConn) dialSocketIO(ctx context.Context, params ConnectParams) (in
 	header, dialer := socketDialer(params)
 	header.Del("Sec-WebSocket-Protocol")
 	dialer.Subprotocols = nil
+	dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		raw, err := (&net.Dialer{Timeout: socketDialTimeout}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if !c.attachRaw(raw) {
+			_ = raw.Close()
+			return nil, net.ErrClosed
+		}
+		return raw, nil
+	}
 
 	ws, resp, err := dialer.DialContext(ctx, target, header)
 	if err != nil {
@@ -75,6 +87,11 @@ func (c *socketConn) dialSocketIO(ctx context.Context, params ConnectParams) (in
 	ws.SetReadLimit(socketReadLimit)
 
 	c.mu.Lock()
+	if c.shut {
+		c.mu.Unlock()
+		_ = ws.Close()
+		return 0, net.ErrClosed
+	}
 	c.ws = ws
 	if resp != nil {
 		c.headers = flattenHeaders(resp.Header)
@@ -120,6 +137,10 @@ func (c *socketConn) sioHandshake() error {
 	}
 
 	c.mu.Lock()
+	if c.shut {
+		c.mu.Unlock()
+		return net.ErrClosed
+	}
 	if open.PingInterval > 0 {
 		c.sio.pingInterval = time.Duration(open.PingInterval) * time.Millisecond
 	}
@@ -169,6 +190,10 @@ func (c *socketConn) sioHandshake() error {
 		switch packet.sioType {
 		case '0':
 			c.mu.Lock()
+			if c.shut {
+				c.mu.Unlock()
+				return net.ErrClosed
+			}
 			c.sio.connected = true
 			c.mu.Unlock()
 			return nil

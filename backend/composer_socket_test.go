@@ -572,3 +572,30 @@ func TestComposerSocketIOEventAndAck(t *testing.T) {
 		t.Errorf("handshake query = %q, want the Engine.IO v4 parameters", query)
 	}
 }
+
+// TestComposerSocketImmediateCloseAndReuseID verifies that calling open().close()
+// before Connect finishes dialing does not leak the connection, and an immediate
+// re-run with the same composer ID succeeds without a connection ID collision.
+func TestComposerSocketImmediateCloseAndReuseID(t *testing.T) {
+	addr := handshakeSilentServer(t)
+	runID := "reuse-" + t.Name()
+
+	for round := 0; round < 2; round++ {
+		events := &composerEvents{}
+		params := ComposerRunParams{
+			ID:      runID,
+			Timeout: 5,
+			Script: `
+				var c = nd.composer.ws.open("ws://` + addr + `/x");
+				c.close();
+			`,
+		}
+		res, err := runComposer(context.Background(), params, events.emit)
+		if err != nil {
+			t.Fatalf("round %d runComposer: %v", round, err)
+		}
+		if res.Reason != "" {
+			t.Fatalf("round %d result = %#v, want clean exit", round, res)
+		}
+	}
+}

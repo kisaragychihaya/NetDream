@@ -189,6 +189,11 @@ func (c *socketConn) dialWebSocket(ctx context.Context, params ConnectParams) (i
 	ws.SetReadLimit(socketReadLimit)
 
 	c.mu.Lock()
+	if c.shut {
+		c.mu.Unlock()
+		_ = ws.Close()
+		return 0, net.ErrClosed
+	}
 	c.ws = ws
 	if resp != nil {
 		c.headers = flattenHeaders(resp.Header)
@@ -247,6 +252,11 @@ func (c *socketConn) dialTCP(ctx context.Context, params ConnectParams) error {
 	}
 
 	c.mu.Lock()
+	if c.shut {
+		c.mu.Unlock()
+		_ = tcp.Close()
+		return net.ErrClosed
+	}
 	c.tcp = tcp
 	c.mu.Unlock()
 	return nil
@@ -337,6 +347,10 @@ func (c *socketConn) send(params SendParams) error {
 	var err error
 	switch c.kind {
 	case "websocket":
+		if c.ws == nil {
+			c.mu.Unlock()
+			return fmt.Errorf("connection %s is still connecting", c.id)
+		}
 		msgType := websocket.TextMessage
 		if params.IsBinary {
 			msgType = websocket.BinaryMessage
@@ -344,6 +358,10 @@ func (c *socketConn) send(params SendParams) error {
 		_ = c.ws.SetWriteDeadline(time.Now().Add(socketWriteTicks))
 		err = c.ws.WriteMessage(msgType, payload)
 	default:
+		if c.tcp == nil {
+			c.mu.Unlock()
+			return fmt.Errorf("connection %s is still connecting", c.id)
+		}
 		_ = c.tcp.SetWriteDeadline(time.Now().Add(socketWriteTicks))
 		_, err = c.tcp.Write(payload)
 	}
@@ -378,8 +396,10 @@ func (c *socketConn) stop() {
 	if first && ws != nil && c.sio != nil {
 		if c.sio.connected {
 			// Socket.IO says goodbye with its own DISCONNECT packet, and the
-			// WebSocket close follows.
-			_ = c.writeSIOLocked(c.sioPrefix("1"))
+			// WebSocket close follows. Use a short deadline under the lock so a
+			// stalled peer cannot block stop() for 30s.
+			_ = ws.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(c.sioPrefix("1")))
 		}
 		c.sio.connected = false
 	}

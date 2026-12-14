@@ -37,6 +37,9 @@ const dialog = mountScriptTrustDialog({
     trustWorkspaceScripts();
     waiting.resume();
   },
+  dismiss: () => {
+    pending = null;
+  },
 });
 
 /**
@@ -46,6 +49,7 @@ const dialog = mountScriptTrustDialog({
  */
 export function requireScriptTrust(editor: RequestState, resume: () => void): boolean {
   if (scriptsTrustedInWorkspace()) return true;
+  if (dialog.isOpen()) return false;
   pending = { generation: getWorkspaceGeneration(), editor, resume };
   dialog.open();
   return false;

@@ -192,10 +192,14 @@ export function mountMarkdownEditor(
         instance = vditor;
         creating = false;
         clearError();
+        vditor.setTheme(editorTheme(), contentTheme());
         applying = true;
-        vditor.setValue(get());
-        vditor.clearStack();
-        applying = false;
+        try {
+          vditor.setValue(get());
+          vditor.clearStack();
+        } finally {
+          applying = false;
+        }
       },
     });
     builtToken = mine;
@@ -246,9 +250,12 @@ export function mountMarkdownEditor(
     if (applying || instance.getValue() === next) return;
     // 载入别的条目/工作区：整篇替换，顺带清掉上一篇的撤销栈。
     applying = true;
-    instance.setValue(next);
-    instance.clearStack();
-    applying = false;
+    try {
+      instance.setValue(next);
+      instance.clearStack();
+    } finally {
+      applying = false;
+    }
   };
 
   const unsubscribeContent = subscribe(sync);

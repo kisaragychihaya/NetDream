@@ -260,23 +260,31 @@ export function mountGrpcSettings(host: HTMLElement, track: SettingsTextTrack): 
   };
 
   addFile.addEventListener("click", () => {
+    if (addFile.disabled) return;
+    const editor = getRequest();
+    addFile.disabled = true;
     void RequestService.pickFile()
       .then((path) => {
-        if (path === "") return;
+        if (path === "" || getRequest() !== editor) return;
         updateRequest((state) => {
           // 空行是「还没选文件」的占位：真正选到文件时先把它顶掉。
           const kept = state.grpcProtoFiles.filter((item) => item.trim() !== "");
           state.grpcProtoFiles = [...kept, path];
         });
+        if (!addFile.isConnected) return;
         filesError.hidden = true;
         drawFiles();
         syncControls();
       })
       .catch((error: unknown) => {
+        if (!addFile.isConnected || getRequest() !== editor) return;
         filesError.textContent = t("grpc.filePickFailed", {
           error: error instanceof Error ? error.message : String(error),
         });
         filesError.hidden = false;
+      })
+      .finally(() => {
+        addFile.disabled = false;
       });
   });
 

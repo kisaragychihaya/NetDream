@@ -226,3 +226,95 @@ func TestDisconnectEndsConnect(t *testing.T) {
 		t.Fatalf("Connect returned %v after Disconnect, want nil", err)
 	}
 }
+
+// TestSendWhileConnectingReturnsError verifies that calling Send while a WebSocket
+// or TCP dial is still in flight fails cleanly instead of panicking on a nil socket.
+func TestSendWhileConnectingReturnsError(t *testing.T) {
+	for _, kind := range []string{"websocket", "tcp"} {
+		t.Run(kind, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listening failed: %v", err)
+			}
+			defer listener.Close()
+
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err == nil {
+					accepted <- conn
+				}
+			}()
+
+			// For TCP, hold the dial open by connecting to a listener that hasn't
+			// completed? On localhost TCP DialContext connects right away, so we
+			// simulate an in-flight conn registered in connsByID directly as well.
+			if kind == "tcp" {
+				conn := &socketConn{id: t.Name() + "-inflight", kind: "tcp", sink: newSocketLog(), cancel: func() {}}
+				if err := registerConn(conn); err != nil {
+					t.Fatalf("registerConn: %v", err)
+				}
+				defer unregisterConn(conn)
+				err := Send(SendParams{ID: conn.id, Payload: "hi"})
+				if err == nil || !strings.Contains(err.Error(), "still connecting") {
+					t.Fatalf("Send error = %v, want still connecting", err)
+				}
+				return
+			}
+
+			sink := newSocketLog()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			params := ConnectParams{ID: t.Name(), Kind: "websocket", URL: "ws://" + listener.Addr().String()}
+			done := connectAsync(ctx, params, sink)
+
+			select {
+			case c := <-accepted:
+				defer c.Close()
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for TCP accept")
+			}
+
+			err = Send(SendParams{ID: params.ID, Payload: "hi"})
+			if err == nil || !strings.Contains(err.Error(), "still connecting") {
+				t.Fatalf("Send error = %v, want still connecting", err)
+			}
+			cancel()
+			_ = waitConnect(t, done)
+		})
+	}
+}
+
+// TestCancelDuringSocketIODial verifies cancelling a Socket.IO connection during
+// the HTTP upgrade aborts promptly without waiting for HandshakeTimeout.
+func TestCancelDuringSocketIODial(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening failed: %v", err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		time.Sleep(2 * time.Second)
+	}()
+
+	sink := newSocketLog()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	params := ConnectParams{ID: t.Name(), Kind: "socketio", URL: "http://" + listener.Addr().String()}
+	done := connectAsync(ctx, params, sink)
+
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	if err := waitConnect(t, done); err == nil {
+		t.Fatal("Connect returned nil after cancel during Socket.IO dial")
+	}
+	if _, err := lookupConn(params.ID); err == nil {
+		t.Error("connection is still registered after Connect returned")
+	}
+}

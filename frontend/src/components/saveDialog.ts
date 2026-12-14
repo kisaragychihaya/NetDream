@@ -27,6 +27,8 @@ export interface SaveDialogRequest {
 export interface SaveDialog {
   /** 问一次保存选项；用户取消时返回 null。 */
   ask: (request: SaveDialogRequest) => Promise<SaveOptions | null>;
+  /** 弹窗是否正在显示。 */
+  isOpen: () => boolean;
 }
 
 // 收件人列表里指纹只取前 8 位够辨认（完整值在设置页可查）。
@@ -102,6 +104,7 @@ export function mountSaveDialog(): SaveDialog {
   document.body.append(overlay);
 
   let shown = false;
+  let openToken = 0;
   let request: SaveDialogRequest | null = null;
   // 本次打开的答复出口：取消、确认各调用一次。
   let settle: ((options: SaveOptions | null) => void) | null = null;
@@ -119,6 +122,7 @@ export function mountSaveDialog(): SaveDialog {
     importButton.title = t("dialog.saveImportTitle");
     importButton.disabled = loadingCandidates;
     confirmButton.textContent = t("dialog.saveConfirm");
+    confirmButton.disabled = loadingCandidates;
     cancelButton.textContent = t("dialog.cancel");
   };
 
@@ -173,20 +177,26 @@ export function mountSaveDialog(): SaveDialog {
   };
 
   const loadCandidates = (): void => {
+    const mine = openToken;
     loadingCandidates = true;
     applyLabels();
     void (async () => {
       try {
-        candidates = await IdentityService.candidates();
+        const next = await IdentityService.candidates();
+        if (mine !== openToken || !shown) return;
+        candidates = next;
       } catch (cause) {
+        if (mine !== openToken || !shown) return;
         candidates = [];
         showError(t("dialog.saveCandidatesFailed", { error: messageOf(cause) }));
       } finally {
-        loadingCandidates = false;
-        // 弹窗已经被关掉（用户在这期间取消了）就不必再画。
-        if (shown) {
-          applyLabels();
-          renderRecipients();
+        if (mine === openToken) {
+          loadingCandidates = false;
+          // 弹窗已经被关掉（用户在这期间取消了）就不必再画。
+          if (shown) {
+            applyLabels();
+            renderRecipients();
+          }
         }
       }
     })();
@@ -205,7 +215,9 @@ export function mountSaveDialog(): SaveDialog {
   const finish = (options: SaveOptions | null): void => {
     const done = settle;
     settle = null;
+    openToken += 1;
     shown = false;
+    loadingCandidates = false;
     request = null;
     overlay.hidden = true;
     done?.(options);
@@ -248,21 +260,27 @@ export function mountSaveDialog(): SaveDialog {
   // 导入公钥：文件对话框由后端弹；返回空指纹 = 用户取消，什么都不改。
   importButton.addEventListener("click", () => {
     if (!shown || loadingCandidates) return;
+    const mine = openToken;
     clearError();
     loadingCandidates = true;
     applyLabels();
     void (async () => {
       try {
         const imported = await IdentityService.importFromBand();
-        if (imported.fingerprint === "") return;
-        candidates = await IdentityService.candidates();
+        if (mine !== openToken || !shown || imported.fingerprint === "") return;
+        const next = await IdentityService.candidates();
+        if (mine !== openToken || !shown) return;
+        candidates = next;
         checked.add(imported.fingerprint);
         renderRecipients();
       } catch (cause) {
+        if (mine !== openToken || !shown) return;
         showError(t("dialog.saveImportFailed", { error: messageOf(cause) }));
       } finally {
-        loadingCandidates = false;
-        if (shown) applyLabels();
+        if (mine === openToken) {
+          loadingCandidates = false;
+          if (shown) applyLabels();
+        }
       }
     })();
   });
@@ -278,6 +296,7 @@ export function mountSaveDialog(): SaveDialog {
     ask: (next) => {
       // 单例：已经问着一次了，新的触发当作取消（不叠加两个框，也不动前一次的选择）。
       if (shown) return Promise.resolve(null);
+      openToken += 1;
       request = next;
       checked.clear();
       candidates = [];
@@ -294,5 +313,6 @@ export function mountSaveDialog(): SaveDialog {
         settle = resolve;
       });
     },
+    isOpen: () => shown,
   };
 }

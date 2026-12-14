@@ -294,3 +294,39 @@ func TestComposerNestedScriptInputPausesRunTimeout(t *testing.T) {
 		t.Fatalf("result = %#v, want one passing test", res)
 	}
 }
+
+// TestScriptClockStopPreventsExpireAndResume verifies that stop() prevents a
+// racing expire callback or a subsequent Resume from firing onExpire, and that
+// Pause/Resume invalidates stale timer generations.
+func TestScriptClockStopPreventsExpireAndResume(t *testing.T) {
+	fired := make(chan struct{}, 4)
+	clock := newScriptClock(30*time.Millisecond, nil, func() {
+		fired <- struct{}{}
+	})
+
+	clock.mu.Lock()
+	staleGen := clock.gen - 1
+	clock.mu.Unlock()
+	clock.expire(staleGen)
+	if clock.TimedOut() {
+		t.Fatal("stale generation expire should be ignored")
+	}
+
+	clock.Pause()
+	clock.stop()
+	clock.Resume()
+
+	clock.mu.Lock()
+	curGen := clock.gen
+	clock.mu.Unlock()
+	clock.expire(curGen)
+
+	select {
+	case <-fired:
+		t.Fatal("onExpire fired after clock.stop()")
+	case <-time.After(80 * time.Millisecond):
+	}
+	if clock.TimedOut() {
+		t.Fatal("TimedOut should stay false after stop()")
+	}
+}

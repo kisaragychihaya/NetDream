@@ -546,12 +546,13 @@ func (c *grpcCall) send(payload string) error {
 	select {
 	case <-c.ready:
 	case <-c.ctx.Done():
+		return fmt.Errorf("call %s is closed", c.id)
 	}
 
 	c.mu.Lock()
 	streaming, shut := c.clientStream, c.shut
 	c.mu.Unlock()
-	if shut {
+	if shut || c.ctx.Err() != nil {
 		return fmt.Errorf("call %s is closed", c.id)
 	}
 	if !streaming {
@@ -602,7 +603,9 @@ func (c *grpcCall) streamSupplier(resolver jsonpb.AnyResolver) grpcurl.RequestSu
 		if err := grpcurl.NewJSONRequestParser(strings.NewReader(body), resolver).Next(m); err != nil {
 			return err
 		}
-		c.emit(GrpcEvent{Type: "message", Direction: "send", Payload: body})
+		if !c.isShut() {
+			c.emit(GrpcEvent{Type: "message", Direction: "send", Payload: body})
+		}
 		return nil
 	}
 }
@@ -722,6 +725,9 @@ func (h *grpcHandler) OnReceiveResponse(m proto.Message) {
 // with no status at all, which is OK by definition. A call the page ended says
 // nothing more, like a socket's close.
 func (h *grpcHandler) OnReceiveTrailers(stat *status.Status, md metadata.MD) {
+	// Close the client inbox once the server ends the stream so invokeBidi's
+	// sender goroutine exits streamSupplier instead of deadlocking wg.Wait().
+	h.call.inbox.close()
 	if h.call.isShut() {
 		return
 	}

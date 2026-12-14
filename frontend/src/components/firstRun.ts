@@ -22,6 +22,8 @@ export interface FirstRunDialogHandlers {
 export interface FirstRunDialog {
   /** 打开对话框；已经打开时忽略新的触发。 */
   open: () => void;
+  /** 对话框是否正在显示。 */
+  isOpen: () => boolean;
 }
 
 export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunDialog {
@@ -231,5 +233,6 @@ export function mountFirstRunDialog(handlers: FirstRunDialogHandlers): FirstRunD
       overlay.hidden = false;
       emailInput.focus();
     },
+    isOpen: () => shown,
   };
 }

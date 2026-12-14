@@ -64,11 +64,11 @@ func proxiedTransport() *http.Transport {
 // systemProxyURL 把系统代理设置换算成请求的代理 URL；被例外列表或
 // 回环地址命中时返回 nil（直连）。只配置了 socks 时按 socks5 使用。
 func systemProxyURL(req *http.Request) *url.URL {
+	cfg := cachedSystemProxy()
 	host := req.URL.Hostname()
-	if host == "" || hostBypassed(host, cachedSystemProxy().Bypass) {
+	if host == "" || hostBypassed(host, cfg.Bypass) {
 		return nil
 	}
-	cfg := cachedSystemProxy()
 	addr, scheme := cfg.HTTP, "http"
 	switch req.URL.Scheme {
 	case "https":

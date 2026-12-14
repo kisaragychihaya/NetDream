@@ -330,14 +330,15 @@ func readBandHeader(path string, limits bandContainerLimits) (*bandHeader, error
 // bandRead 是一次 v2 读盘的中间状态：头已经解出，zip 区域还没碰。挂起等信任时
 // 保存的就是它——只含路径与头的解读结果，零解密成本。
 type bandRead struct {
-	path         string
-	name         string
-	header       bandHeader
-	regionOffset int64
-	regionSize   int64
-	envelope     *bandEnvelope // 加密且已用本机私钥解出 zip 密钥时非空
-	prompt       *TrustPrompt  // 非空 = 签名者身份未知，等 ResolveTrust
-	limits       bandContainerLimits
+	path          string
+	name          string
+	header        bandHeader
+	regionOffset  int64
+	regionSize    int64
+	envelope      *bandEnvelope // 加密且已用本机私钥解出 zip 密钥时非空
+	prompt        *TrustPrompt  // 非空 = 签名者身份未知，等 ResolveTrust
+	trustApproved bool          // 本次打开已获用户「信任一次」批准
+	limits        bandContainerLimits
 }
 
 // signerFingerprint 是签发者的指纹；身份或签名缺一即为未签名，返回空串
@@ -353,7 +354,13 @@ func (read *bandRead) signerFingerprint() string {
 // 返回的 read.prompt 非空表示要挂起等用户确认；确认后由 finishBandRead 收尾。
 func stageBandRead(path string, limits bandContainerLimits) (*bandRead, error) {
 	name := filepath.Base(path)
-	info, err := os.Stat(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("打开 %s 失败：%w", name, err)
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("打开 %s 失败：%w", name, err)
 	}
@@ -362,12 +369,6 @@ func stageBandRead(path string, limits bandContainerLimits) (*bandRead, error) {
 		return nil, fmt.Errorf("%w：%s 有 %d MiB，上限 %d MiB",
 			errBandLimit, name, info.Size()>>20, maxFile>>20)
 	}
-
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("打开 %s 失败：%w", name, err)
-	}
-	defer file.Close()
 
 	header, offset, err := parseBandHeader(file, name, limits)
 	if err != nil {
@@ -414,7 +415,7 @@ func stageBandRead(path string, limits bandContainerLimits) (*bandRead, error) {
 // finishBandRead 走读盘管线的下半段：区域 spool 到临时文件（解密或直读，边读
 // 边算摘要）→ 核对摘要 → 解 zip 条目。用完的临时文件先关后删（Windows）。
 func finishBandRead(read *bandRead) (WorkspaceData, error) {
-	if !isTrustedSigner(read.signerFingerprint()) {
+	if !read.trustApproved && !isTrustedSigner(read.signerFingerprint()) {
 		return WorkspaceData{}, fmt.Errorf("%s 的签名者没有被信任", read.name)
 	}
 
@@ -483,6 +484,10 @@ func finishBandRead(read *bandRead) (WorkspaceData, error) {
 func writeBandContainer(path string, data WorkspaceData, identity *localIdentity, envelope *bandEnvelope, limits bandContainerLimits) error {
 	bandWriteMu.Lock()
 	defer bandWriteMu.Unlock()
+	return writeBandContainerLocked(path, data, identity, envelope, limits)
+}
+
+func writeBandContainerLocked(path string, data WorkspaceData, identity *localIdentity, envelope *bandEnvelope, limits bandContainerLimits) error {
 
 	name := filepath.Base(path)
 	dir := filepath.Dir(path)

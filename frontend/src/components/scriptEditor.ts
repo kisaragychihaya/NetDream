@@ -69,10 +69,13 @@ export function mountScriptEditor(
     const next = get();
     if (applying || instance.getValue() === next) return;
     applying = true;
-    const position = instance.getPosition();
-    instance.setValue(next);
-    if (position !== null) instance.setPosition(position);
-    applying = false;
+    try {
+      const position = instance.getPosition();
+      instance.setValue(next);
+      if (position !== null) instance.setPosition(position);
+    } finally {
+      applying = false;
+    }
   };
 
   const build = (monaco: MonacoApi): void => {

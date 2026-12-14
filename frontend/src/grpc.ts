@@ -305,7 +305,12 @@ export function grpcCall(): void {
   });
   notifyGrpc();
 
-  const channel = new Channel<GrpcEvent>((event) => handleEvent(params, event));
+  let closedByEvent = false;
+  const markClosedByEvent = (): void => {
+    closedByEvent = true;
+  };
+
+  const channel = new Channel<GrpcEvent>((event) => handleEvent(params, event, markClosedByEvent));
   channel.onclose = () => {
     if (session.connId !== params.id) return;
     // Connect 返回即通道关闭；正常收尾已由 close/error 事件做完，这里只兜住
@@ -320,14 +325,13 @@ export function grpcCall(): void {
     if (session.stoppedByUser) return;
     const message = error instanceof Error ? error.message : String(error);
     // 后端会先推一条 error 事件：那条已经记过一行，这里只补上没报过的。
-    const reported = session.status === "closed";
     session.status = "closed";
     reportError(message);
-    if (!reported) appendLog(systemLine(message, "error"));
+    if (!closedByEvent) appendLog(systemLine(message, "error"));
   });
 }
 
-function handleEvent(params: GrpcConnectParams, event: GrpcEvent): void {
+function handleEvent(params: GrpcConnectParams, event: GrpcEvent, markClosedByEvent: () => void): void {
   if (session.connId !== params.id) return;
   switch (event.type) {
     case "open": {
@@ -349,6 +353,7 @@ function handleEvent(params: GrpcConnectParams, event: GrpcEvent): void {
       return;
     }
     case "error": {
+      markClosedByEvent();
       session.status = "closed";
       const reason = event.reason === undefined || event.reason === "" ? t("grpc.callError") : event.reason;
       const code = event.code ?? "";
@@ -360,6 +365,7 @@ function handleEvent(params: GrpcConnectParams, event: GrpcEvent): void {
       return;
     }
     case "close": {
+      markClosedByEvent();
       session.status = "closed";
       session.trailers = event.trailers ?? [];
       const code = event.code ?? "";
@@ -404,9 +410,10 @@ export function sendGrpcMessage(payload: string): void {
     return;
   }
   void GrpcService.send(connId, payload).catch((error: unknown) => {
+    if (session.connId !== connId) return;
     const message = error instanceof Error ? error.message : String(error);
     reportError(message);
-    if (session.connId === connId) appendLog(systemLine(message, "error"));
+    appendLog(systemLine(message, "error"));
   });
 }
 
@@ -417,9 +424,10 @@ export function closeGrpcSend(): void {
   session.halfClosed = true;
   appendLog(systemMessage("grpc.sendClosed", undefined, "muted"));
   void GrpcService.closeSend(connId).catch((error: unknown) => {
+    if (session.connId !== connId) return;
     const message = error instanceof Error ? error.message : String(error);
     reportError(message);
-    if (session.connId === connId) appendLog(systemLine(message, "error"));
+    appendLog(systemLine(message, "error"));
   });
 }
 

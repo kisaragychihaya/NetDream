@@ -14,11 +14,15 @@ import { getWorkspace } from "../state";
 export interface ScriptTrustDialogHandlers {
   /** 用户明确同意运行本次载入的工作区里的脚本。 */
   trust: () => void;
+  /** 用户拒绝或关闭确认框。 */
+  dismiss?: () => void;
 }
 
 export interface ScriptTrustDialog {
   /** 打开确认框；已经打开时忽略新的触发。 */
   open: () => void;
+  /** 确认框是否正在显示。 */
+  isOpen: () => boolean;
 }
 
 export function mountScriptTrustDialog(handlers: ScriptTrustDialogHandlers): ScriptTrustDialog {
@@ -81,16 +85,22 @@ export function mountScriptTrustDialog(handlers: ScriptTrustDialogHandlers): Scr
     overlay.hidden = true;
   };
 
+  const dismiss = (): void => {
+    if (!shown) return;
+    hide();
+    handlers.dismiss?.();
+  };
+
   overlay.addEventListener("mousedown", (event) => {
-    if (event.target === overlay) hide();
+    if (event.target === overlay) dismiss();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !shown) return;
     event.preventDefault();
-    hide();
+    dismiss();
   });
 
-  cancelButton.addEventListener("click", () => hide());
+  cancelButton.addEventListener("click", () => dismiss());
   trustButton.addEventListener("click", () => {
     hide();
     handlers.trust();
@@ -110,5 +120,6 @@ export function mountScriptTrustDialog(handlers: ScriptTrustDialogHandlers): Scr
       // 默认焦点落在「不运行」：放行脚本必须是用户主动点的那一下。
       cancelButton.focus();
     },
+    isOpen: () => shown,
   };
 }
