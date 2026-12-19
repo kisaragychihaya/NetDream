@@ -56,6 +56,10 @@
     "saveAsTitle": "另存为新的 .band 文件",
     "newWorkspace": "新建",
     "newWorkspaceTitle": "新建工作区",
+    "import": "导入",
+    "importTitle": "导入 tlsdump JSONL 抓包记录",
+    "importSummary": "已导入 {{imported}} 条，跳过 {{skipped}} 行（{{errors}} 行出错）",
+    "importErrorLine": "第 {{line}} 行：{{reason}}",
     "newRequest": "＋ 新建请求",
     "empty": "打开 .band 工作区，或点「＋ 新建请求」开始",
     "deleteRequest": "删除请求",
@@ -375,6 +379,16 @@
     "addImportPath": "+ 添加目录",
     "importPathPlaceholder": "/path/to/protos",
     "protoHint": "proto 文件非空即按本地描述解析（不必连上服务器）；服务器反射需要能连上目标。"
+  },
+  "tls": {
+    "skipVerify": "跳过证书校验",
+    "serverNameLabel": "ServerName",
+    "serverNamePlaceholder": "留空则取目标主机名",
+    "caFileLabel": "自定义 CA 证书（PEM 路径）",
+    "caFilePlaceholder": "例如 /path/to/ca/ca.crt",
+    "caFilePick": "浏览…",
+    "caFilePickFailed": "选择 CA 证书失败：{{error}}",
+    "hint": "作用于 HTTP、SSE、WebSocket、Socket.IO 与 HTTP/3；留空使用系统根证书。CA 路径读取或解析失败会直接报错。"
   },
   "composer": {
     "namePlaceholder": "编排名称（留空显示「未命名 Composer」）",

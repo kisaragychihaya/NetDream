@@ -496,6 +496,15 @@ func stringField(v goja.Value) string {
 	return v.String()
 }
 
+// boolField reads a script-set flag as a boolean; absent, null and undefined
+// all read as false.
+func boolField(v goja.Value) bool {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return false
+	}
+	return v.ToBoolean()
+}
+
 // scriptFailure turns a goja error into the message the page shows.
 func scriptFailure(kind string, err error) error {
 	return scriptFailureWithin(kind, err, scriptTimeout)

@@ -162,7 +162,10 @@ func (c *socketConn) dialWebSocket(ctx context.Context, params ConnectParams) (i
 		return 0, err
 	}
 
-	header, dialer := socketDialer(params)
+	header, dialer, err := socketDialer(params)
+	if err != nil {
+		return 0, err
+	}
 	// stop has to reach the socket even before a WebSocket exists: the dial's
 	// context only covers the TCP connect, and the handshake read is bounded by
 	// HandshakeTimeout alone, so a cancel mid-handshake would otherwise wait it
@@ -203,8 +206,10 @@ func (c *socketConn) dialWebSocket(ctx context.Context, params ConnectParams) (i
 }
 
 // socketDialer builds the handshake the page asked for: its headers, minus the
-// ones the dialer writes itself, and its subprotocols.
-func socketDialer(params ConnectParams) (http.Header, websocket.Dialer) {
+// ones the dialer writes itself, and its subprotocols. A request with TLS
+// options gets its own TLSClientConfig on this per-connection dialer; the
+// default path leaves it nil and keeps the system roots.
+func socketDialer(params ConnectParams) (http.Header, websocket.Dialer, error) {
 	header := http.Header{}
 	for _, h := range params.Headers {
 		if h.Key == "" || socketManagedHeader(h.Key) {
@@ -218,12 +223,20 @@ func socketDialer(params ConnectParams) (http.Header, websocket.Dialer) {
 		// 环境变量优先、系统代理兜底，与 HTTP 请求同一套规则。
 		Proxy: proxyForRequest,
 	}
+	opts := tlsOptionsFrom(params.TLSSkipVerify, params.TLSServerName, params.TLSCAFile)
+	if opts.enabled() {
+		cfg, err := opts.config()
+		if err != nil {
+			return nil, websocket.Dialer{}, err
+		}
+		dialer.TLSClientConfig = cfg
+	}
 	if protocols := socketProtocols(params.Protocol); len(protocols) > 0 {
 		// The dialer writes this header itself, and refuses a copy of it.
 		header.Del("Sec-WebSocket-Protocol")
 		dialer.Subprotocols = protocols
 	}
-	return header, dialer
+	return header, dialer, nil
 }
 
 // attachRaw hands stop the transport the dial produced, so a cancel during the

@@ -58,6 +58,7 @@ import {
   getWorkspace,
   getWorkspaceGeneration,
   getWorkspaceRevision,
+  importEntries,
   isWorkspaceDirty,
   loadEntry,
   loadWorkspace,
@@ -72,6 +73,7 @@ import {
   renameWorkspace,
   setCachedIdentity,
   setFormFilePath,
+  setImportSummary,
   setStreamChannel,
   setVars,
   setWorkspaceDirty,
@@ -142,6 +144,7 @@ function requestTabs(kind: RequestKind): TabDef[] {
         { id: "cookies", label: t("tabs.cookies") },
         { id: "pre", label: t("tabs.preScript") },
         { id: "post", label: t("tabs.postScript") },
+        { id: "settings", label: t("tabs.settings") },
       ];
   }
 }
@@ -524,6 +527,23 @@ function handleOpenResult(result: WorkspaceOpen): void {
     return;
   }
   if (result.trust !== undefined) bandTrustDialog.open(result.trust);
+}
+
+async function importJSONL(): Promise<void> {
+  try {
+    const path = await WorkspaceService.pickJSONL();
+    if (path === "") return;
+    const result = await WorkspaceService.importJSONL(path);
+    clearWorkspaceError();
+    importEntries(result.requests);
+    setImportSummary({
+      imported: result.imported,
+      skipped: result.skipped,
+      errors: result.errors,
+    });
+  } catch (error) {
+    reportWorkspaceError(error);
+  }
 }
 
 async function openWorkspace(): Promise<void> {
@@ -1081,6 +1101,7 @@ mountWorkspaceSidebar(sidebar, {
   moveRequest: (requestId, folderId) => moveRequest(requestId, folderId),
   renameWorkspace: (name) => renameWorkspace(name),
   openSettings: () => settingsDialog.open(),
+  importJSONL: () => void importJSONL(),
 });
 
 // 语言切换：静态标注由 applyStatic() 统一刷；各组件在自己的 mount 里注册

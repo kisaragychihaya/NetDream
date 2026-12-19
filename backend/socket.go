@@ -60,14 +60,17 @@ func (SocketService) Disconnect(id string) {
 // protocolConnectParams is the connection as the protocol package takes it.
 func protocolConnectParams(params SocketConnectParams) protocol.ConnectParams {
 	return protocol.ConnectParams{
-		ID:       params.ID,
-		Kind:     params.Kind,
-		URL:      params.URL,
-		Params:   protocolPairs(params.Params),
-		Headers:  protocolPairs(params.Headers),
-		Protocol: params.Protocol,
-		Path:     params.Path,
-		Version:  params.Version,
+		ID:            params.ID,
+		Kind:          params.Kind,
+		URL:           params.URL,
+		Params:        protocolPairs(params.Params),
+		Headers:       protocolPairs(params.Headers),
+		Protocol:      params.Protocol,
+		Path:          params.Path,
+		Version:       params.Version,
+		TLSSkipVerify: params.TLSSkipVerify,
+		TLSServerName: params.TLSServerName,
+		TLSCAFile:     params.TLSCAFile,
 	}
 }
 

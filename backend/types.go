@@ -49,6 +49,10 @@ type APIRequest struct {
 	// HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（优先尝试 HTTP/3，
 	// 连接失败回退 h2/h1）| "force"（仅 HTTP/3）。仅 https:// URL 有效。
 	HTTP3 string `json:"http3"`
+	// 请求级 TLS 选项（HTTP/SSE/WebSocket/Socket.IO/HTTP3）；零值用系统根证书。
+	TLSSkipVerify bool   `json:"tlsSkipVerify"` // 跳过证书校验
+	TLSServerName string `json:"tlsServerName"` // TLS server name 覆盖
+	TLSCAFile     string `json:"tlsCAFile"`     // 自定义 CA 证书 PEM 文件路径
 	// 预执行脚本（JS，goja 运行）；空 = 不执行。在 {{var}} 替换与请求组装之前运行。
 	PreScript string `json:"preScript"`
 	// 后执行脚本（JS，goja 运行）；空 = 不执行。拿到响应后运行。
@@ -202,6 +206,10 @@ type SocketConnectParams struct {
 	// Version 是 Socket.IO 协议版本："4"（默认 = EIO4 / Socket.IO v3+）|
 	// "3"（= EIO3 / Socket.IO v2，心跳方向相反）；仅 socketio 使用。
 	Version string `json:"version"`
+	// 请求级 TLS 选项（WebSocket/Socket.IO 的 wss:// 握手；TCP 忽略）；零值用系统根证书。
+	TLSSkipVerify bool   `json:"tlsSkipVerify"`
+	TLSServerName string `json:"tlsServerName"`
+	TLSCAFile     string `json:"tlsCAFile"`
 	// 预连接脚本（JS，goja 运行）：拨号前执行，nd.request 的 url/headers/query 可改写，
 	// 之后按 vars 展开 {{var}}；空 = 无。脚本出错则不拨号。
 	PreScript string `json:"preScript"`
@@ -358,6 +366,9 @@ type SavedRequest struct { // RequestState 的快照 + 展示名
 	Timeout         int                `json:"timeout"`
 	HTTP2           bool               `json:"http2"`
 	HTTP3           string             `json:"http3"`          // HTTP/3 传输模式："off"（默认）| "auto" | "force"；仅 https:// 有效
+	TLSSkipVerify   bool               `json:"tlsSkipVerify"`  // 跳过证书校验（HTTP/SSE/WS/Socket.IO/HTTP3）
+	TLSServerName   string             `json:"tlsServerName"`  // TLS server name 覆盖
+	TLSCAFile       string             `json:"tlsCAFile"`      // 自定义 CA 证书 PEM 文件路径；空 = 系统根证书
 	PreScript       string             `json:"preScript"`      // 预执行脚本；空 = 无；socket kind 下为预连接脚本（改写 url/headers/query）
 	PostScript      string             `json:"postScript"`     // 后执行脚本；空 = 无
 	SendScript      string             `json:"sendScript"`     // 发送消息脚本；仅 WS/TCP/Socket.IO 使用，空 = 无

@@ -1,6 +1,7 @@
 import { onLangChange, t } from "../i18n";
 import type { SavedMessage } from "../mygo";
 import { mountGrpcSettings } from "./grpcSettings";
+import { mountTLSSettings } from "./tlsSettings";
 import { getSocketSession, sendSocketMessage, subscribeSocket, type SocketStatus } from "../socket";
 import { getRequest, subscribe, updateRequest, type MessageType, type RequestKind } from "../state";
 
@@ -432,7 +433,8 @@ interface TextSlot {
 }
 
 /**
- * 设置页（kind 感知）：WS 是子协议（Sec-WebSocket-Protocol）；Socket.IO 是客户端版本
+ * 设置页（kind 感知）：HTTP / WebSocket / Socket.IO 共用请求级 TLS 设置
+ * （跳过校验 / ServerName / 自定义 CA）；WS 另有子协议，Socket.IO 另有客户端版本
  * 与握手路径；gRPC 交给 grpcSettings.ts（传输 + 描述来源）；TCP 没有设置项。
  * kind 一变整块重画——控件值都存在请求态里，重画不丢。
  */
@@ -524,8 +526,13 @@ export function mountSocketSettings(host: HTMLElement): () => void {
     const kind = getRequest().kind;
     renderedKind = kind;
     if (kind === "grpc") mountGrpcSettings(root, track);
-    else if (kind === "socketio") renderSocketIO();
-    else if (kind === "websocket") renderProtocol();
+    else if (kind === "socketio") {
+      renderSocketIO();
+      mountTLSSettings(root, track);
+    } else if (kind === "websocket") {
+      renderProtocol();
+      mountTLSSettings(root, track);
+    } else if (kind === "http") mountTLSSettings(root, track);
   };
 
   let requestRef = getRequest();

@@ -220,6 +220,9 @@ export function connectSocket(): void {
     preScript: request.preScript,
     sendScript: request.sendScript,
     receiveScript: request.receiveScript,
+    tlsSkipVerify: request.tlsSkipVerify,
+    tlsServerName: request.tlsServerName.trim(),
+    tlsCAFile: request.tlsCAFile.trim(),
     vars: { ...getVars() },
   };
 

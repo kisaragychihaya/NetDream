@@ -138,11 +138,14 @@ func composerTargetHint(kind string) string {
 // composerSocketOptions is what one open call carries: the connection settings the
 // socket page would have filled in, and nothing else.
 type composerSocketOptions struct {
-	params   []KeyValue
-	headers  []KeyValue
-	protocol string // ws：子协议
-	path     string // socketio：握手路径
-	version  string // socketio：协议版本
+	params        []KeyValue
+	headers       []KeyValue
+	protocol      string // ws：子协议
+	path          string // socketio：握手路径
+	version       string // socketio：协议版本
+	tlsSkipVerify bool   // TLS：跳过证书校验
+	tlsServerName string // TLS：ServerName 覆盖
+	tlsCAFile     string // TLS：自定义 CA 证书 PEM 路径
 }
 
 // socketOptionsOf reads one open call's options; absent or null is the page's
@@ -162,6 +165,9 @@ func (h *composerHost) socketOptionsOf(kind string, value goja.Value) (composerS
 		opts.protocol = stringField(obj.Get("protocol"))
 		opts.path = stringField(obj.Get("path"))
 		opts.version = stringField(obj.Get("version"))
+		opts.tlsSkipVerify = boolField(obj.Get("tlsSkipVerify"))
+		opts.tlsServerName = stringField(obj.Get("tlsServerName"))
+		opts.tlsCAFile = stringField(obj.Get("tlsCAFile"))
 	})
 	if err != nil {
 		return composerSocketOptions{}, fmt.Errorf("读取 nd.composer.%s.open 的 options 失败：%s", kind, ndapi.ScriptErrorText(err))
@@ -220,11 +226,14 @@ func (h *composerHost) openSocket(kind, target string, opts composerSocketOption
 // composerSocketConnectParams is one open call as the protocol package takes it.
 func composerSocketConnectParams(kind, id, target string, opts composerSocketOptions) protocol.ConnectParams {
 	params := protocol.ConnectParams{
-		ID:      id,
-		Kind:    composerProtocolKind(kind),
-		URL:     target,
-		Params:  protocolPairs(opts.params),
-		Headers: protocolPairs(opts.headers),
+		ID:            id,
+		Kind:          composerProtocolKind(kind),
+		URL:           target,
+		Params:        protocolPairs(opts.params),
+		Headers:       protocolPairs(opts.headers),
+		TLSSkipVerify: opts.tlsSkipVerify,
+		TLSServerName: opts.tlsServerName,
+		TLSCAFile:     opts.tlsCAFile,
 	}
 	switch kind {
 	case composerKindWS:

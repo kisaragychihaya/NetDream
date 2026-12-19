@@ -92,6 +92,22 @@ func (RequestService) PickFile() (string, error) {
 	return paths[0], nil
 }
 
+// PickCACert asks the user for a CA certificate file and returns its path, or
+// "" when they cancel the dialog.
+func (RequestService) PickCACert() (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:   "选择 CA 证书",
+		Filters: []mygo.FileFilter{{Name: "CA 证书", Extensions: []string{"pem", "crt", "cer"}}},
+	})
+	if err != nil {
+		return "", fmt.Errorf("opening the file dialog failed: %w", err)
+	}
+	if len(paths) == 0 || paths[0] == "" {
+		return "", nil
+	}
+	return paths[0], nil
+}
+
 // protocolRequest is the request as the protocol package takes it: the page's
 // contract types stop at this package's edge.
 func protocolRequest(req APIRequest) protocol.HTTPRequest {
@@ -112,10 +128,13 @@ func protocolRequest(req APIRequest) protocol.HTTPRequest {
 			Password: req.Auth.Password,
 			Token:    req.Auth.Token,
 		},
-		Cookies: protocolPairs(req.Cookies),
-		Timeout: req.Timeout,
-		HTTP2:   req.HTTP2,
-		HTTP3:   req.HTTP3,
+		Cookies:       protocolPairs(req.Cookies),
+		Timeout:       req.Timeout,
+		HTTP2:         req.HTTP2,
+		HTTP3:         req.HTTP3,
+		TLSSkipVerify: req.TLSSkipVerify,
+		TLSServerName: req.TLSServerName,
+		TLSCAFile:     req.TLSCAFile,
 	}
 }
 

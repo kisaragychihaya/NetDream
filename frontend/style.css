@@ -461,6 +461,24 @@ button:disabled {
   text-align: center;
 }
 
+.ws-notice {
+  margin: 0 12px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ws-notice-error {
+  margin-top: 4px;
+  color: var(--red);
+}
+
 .ws-edit {
   width: 100%;
   min-width: 0;
@@ -3198,6 +3216,50 @@ button:disabled {
 
 .grpc-server-name {
   width: 100%;
+}
+
+.tls-setting-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.tls-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tls-server-name,
+.tls-ca-file {
+  width: 100%;
+}
+
+.tls-ca-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tls-ca-row .tls-ca-file {
+  flex: 1;
+  min-width: 0;
+}
+
+.tls-ca-pick {
+  flex: none;
+  white-space: nowrap;
+}
+
+.tls-error {
+  margin: 4px 0 0;
+  color: var(--red);
+  font-size: 11.5px;
 }
 
 .grpc-timeout {

@@ -96,6 +96,12 @@ export interface RequestState {
   http2: boolean;
   /** HTTP/3 传输模式：""（关闭）| "auto"（优先 h3，失败回退）| "force"（仅 h3）。 */
   http3: string;
+  /** 跳过证书校验（HTTP/SSE/WS/Socket.IO/HTTP3；gRPC 用 grpcTlsSkipVerify）。 */
+  tlsSkipVerify: boolean;
+  /** TLS ServerName（SNI）覆盖；空 = 取目标主机名。 */
+  tlsServerName: string;
+  /** 自定义 CA 证书 PEM 文件路径；空 = 系统根证书。 */
+  tlsCAFile: string;
   assertions: AssertionRule[];
   /** WS/TCP/Socket.IO 的已存消息模板。 */
   messages: SavedMessage[];
@@ -208,6 +214,9 @@ function defaultRequest(kind: RequestKind = "http"): RequestState {
     timeout: 0,
     http2: false,
     http3: "",
+    tlsSkipVerify: false,
+    tlsServerName: "",
+    tlsCAFile: "",
     assertions: [],
     messages: [],
     socketProtocol: "",
@@ -758,6 +767,9 @@ export function buildRequest(): APIRequest {
     timeout: state.timeout,
     http2: state.http2,
     http3: state.http3,
+    tlsSkipVerify: state.tlsSkipVerify,
+    tlsServerName: state.tlsServerName.trim(),
+    tlsCAFile: state.tlsCAFile.trim(),
     preScript: state.preScript,
     postScript: state.postScript,
     vars: { ...vars },
@@ -823,6 +835,9 @@ function requestFromSaved(saved: SavedRequest): RequestState {
     timeout: wholeNumber(saved.timeout),
     http2: saved.http2 === true,
     http3: http3Mode(saved.http3),
+    tlsSkipVerify: flag(saved.tlsSkipVerify, false),
+    tlsServerName: text(saved.tlsServerName),
+    tlsCAFile: text(saved.tlsCAFile),
     assertions: saved.assertions.map((rule) => ({
       id: text(rule.id) || newRuleId(),
       enabled: flag(rule.enabled, true),
@@ -849,6 +864,50 @@ function requestFromSaved(saved: SavedRequest): RequestState {
     composerScript: text(saved.composerScript),
     examples: saved.examples.map((example) => ({ ...example })),
   };
+}
+
+export interface ImportSummary {
+  imported: number;
+  skipped: number;
+  errors: readonly { line: number; reason: string }[];
+}
+
+/**
+ * 把导入的请求条目并入当前内存工作区：追加到末尾、撞 id 时重新发号，
+ * 并选中第一条导入结果。返回实际并入的条数。
+ */
+export function importEntries(entries: readonly SavedRequest[]): number {
+  if (entries.length === 0) return 0;
+  const used = new Set(workspace.entries.map((entry) => entry.id));
+  const added = entries.map((entry) => {
+    let item = { ...entry };
+    if (item.id === "" || used.has(item.id)) item = { ...item, id: newId() };
+    used.add(item.id);
+    return item;
+  });
+  workspace.entries = [...workspace.entries, ...added];
+  const first = added[0];
+  if (first !== undefined) {
+    workspace.currentId = first.id;
+    applyRequest(requestFromSaved(first));
+  }
+  markWorkspaceDirty();
+  notify();
+  return added.length;
+}
+
+/* ---- 工作区导入反馈 ---- */
+
+// 最近一次 JSONL 导入的统计与出错行：只在内存里，换工作区时清掉。
+let importSummary: ImportSummary | null = null;
+
+export function getImportSummary(): ImportSummary | null {
+  return importSummary;
+}
+
+export function setImportSummary(summary: ImportSummary | null): void {
+  importSummary = summary;
+  notify();
 }
 
 /* ---- 工作区脚本信任 ---- */
@@ -893,6 +952,7 @@ export function trustWorkspaceScripts(): void {
 
 export function loadWorkspace(file: WorkspaceFile): void {
   workspaceGeneration += 1;
+  importSummary = null;
   workspace.name = text(file.data.name);
   workspace.path = text(file.path) || null;
   workspace.entries = file.data.requests;
@@ -922,6 +982,7 @@ export function loadWorkspace(file: WorkspaceFile): void {
 // （脏状态最后统一清掉，否则换变量/换编辑器时的 notify 会把它又点起来）。
 export function newWorkspace(): void {
   workspaceGeneration += 1;
+  importSummary = null;
   workspace.name = "";
   workspace.path = null;
   workspace.entries = [];
@@ -968,6 +1029,9 @@ function blankDocumentEntry(kind: RequestKind): SavedRequest {
     timeout: 0,
     http2: false,
     http3: "",
+    tlsSkipVerify: false,
+    tlsServerName: "",
+    tlsCAFile: "",
     assertions: [],
     messages: [],
     socketProtocol: "",
@@ -1241,6 +1305,9 @@ export function snapshotCurrent(): SavedRequest {
     timeout: state.timeout,
     http2: state.http2,
     http3: state.http3,
+    tlsSkipVerify: state.tlsSkipVerify,
+    tlsServerName: state.tlsServerName,
+    tlsCAFile: state.tlsCAFile,
     assertions: state.assertions.map((rule) => ({
       id: rule.id,
       enabled: rule.enabled,

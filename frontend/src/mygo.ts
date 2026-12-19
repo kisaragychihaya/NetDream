@@ -29,6 +29,12 @@ export interface APIRequest {
    * 连接失败回退 h2/h1）| "force"（仅 HTTP/3）。仅 https:// URL 有效。
    */
   http3: string;
+  /** 请求级 TLS 选项（HTTP/SSE/WebSocket/Socket.IO/HTTP3）；零值用系统根证书。 */
+  tlsSkipVerify: boolean;
+  /** TLS server name 覆盖 */
+  tlsServerName: string;
+  /** 自定义 CA 证书 PEM 文件路径 */
+  tlsCAFile: string;
   /** 预执行脚本（JS，goja 运行）；空 = 不执行。在 {{var}} 替换与请求组装之前运行。 */
   preScript: string;
   /** 后执行脚本（JS，goja 运行）；空 = 不执行。拿到响应后运行。 */
@@ -270,6 +276,23 @@ export interface IdentityInfo {
   createdAt: number;
 }
 
+/** JSONLImportError names a line that was skipped and why. */
+export interface JSONLImportError {
+  line: number;
+  reason: string;
+}
+
+/**
+ * JSONLImportResult is what ImportJSONL returns: the mapped requests plus the
+ * line-level statistics.
+ */
+export interface JSONLImportResult {
+  requests: SavedRequest[];
+  imported: number;
+  skipped: number;
+  errors: JSONLImportError[];
+}
+
 /** KeyValue is one key/value pair, e.g. a query parameter, a header or a cookie. */
 export interface KeyValue {
   key: string;
@@ -387,6 +410,12 @@ export interface SavedRequest {
   http2: boolean;
   /** HTTP/3 传输模式："off"（默认）| "auto" | "force"；仅 https:// 有效 */
   http3: string;
+  /** 跳过证书校验（HTTP/SSE/WS/Socket.IO/HTTP3） */
+  tlsSkipVerify: boolean;
+  /** TLS server name 覆盖 */
+  tlsServerName: string;
+  /** 自定义 CA 证书 PEM 文件路径；空 = 系统根证书 */
+  tlsCAFile: string;
   /** 预执行脚本；空 = 无；socket kind 下为预连接脚本（改写 url/headers/query） */
   preScript: string;
   /** 后执行脚本；空 = 无 */
@@ -487,6 +516,10 @@ export interface SocketConnectParams {
    * "3"（= EIO3 / Socket.IO v2，心跳方向相反）；仅 socketio 使用。
    */
   version: string;
+  /** 请求级 TLS 选项（WebSocket/Socket.IO 的 wss:// 握手；TCP 忽略）；零值用系统根证书。 */
+  tlsSkipVerify: boolean;
+  tlsServerName: string;
+  tlsCAFile: string;
   /**
    * 预连接脚本（JS，goja 运行）：拨号前执行，nd.request 的 url/headers/query 可改写，
    * 之后按 vars 展开 {{var}}；空 = 无。脚本出错则不拨号。
@@ -623,6 +656,11 @@ export interface WorkspaceOpen {
  */
 export const RequestService = {
   /**
+   * PickCACert asks the user for a CA certificate file and returns its path, or
+   * "" when they cancel the dialog.
+   */
+  pickCACert: bind<[], string>("RequestService.PickCACert", () => []),
+  /**
    * PickFile asks the user for a file and returns its path, or "" when they
    * cancel the dialog.
    */
@@ -655,6 +693,13 @@ export const WorkspaceService = {
    */
   dismissTrust: bind<[], void>("WorkspaceService.DismissTrust", () => []),
   /**
+   * ImportJSONL reads the tlsdump JSONL capture at path and maps every record to
+   * a SavedRequest with its response as the first example. Blank and malformed
+   * lines are skipped and reported in the result; only an unreadable file fails
+   * the import as a whole.
+   */
+  importJSONL: bind<[string], JSONLImportResult>("WorkspaceService.ImportJSONL", (path: string) => [path]),
+  /**
    * Open asks for a .band file and returns the workspace in it, or a zero
    * WorkspaceOpen when the user cancels the dialog.
    */
@@ -665,6 +710,11 @@ export const WorkspaceService = {
    * workspace back to it.
    */
   openPath: bind<[string], WorkspaceOpen>("WorkspaceService.OpenPath", (path: string) => [path]),
+  /**
+   * PickJSONL asks the user for a tlsdump JSONL capture and returns its path, or
+   * "" when they cancel the dialog.
+   */
+  pickJSONL: bind<[], string>("WorkspaceService.PickJSONL", () => []),
   /**
    * ResolveTrust 是信任弹窗的答复：remember=false 是「信任一次」（只在这次打开
    * 生效），true 是「信任公钥」（写进 trusted.json）。指纹不匹配或没有挂起的读盘

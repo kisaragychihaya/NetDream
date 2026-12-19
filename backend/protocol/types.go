@@ -53,6 +53,11 @@ type HTTPRequest struct {
 	// HTTP3 控制 HTTP/3 (QUIC) 传输："off"（默认，空同义）| "auto"（先尝试 HTTP/3，
 	// 仅在 QUIC 连接建立失败时回退 h2/h1）| "force"（仅 HTTP/3，失败即报错）。
 	HTTP3 string
+	// TLS 选项：零值使用系统根证书、校验证书、ServerName 取目标主机。
+	// 适用于 HTTP/SSE/WebSocket/Socket.IO/HTTP3；h2c 与 TCP 明文不受影响。
+	TLSSkipVerify bool   // 跳过证书校验
+	TLSServerName string // TLS server name（SNI）覆盖
+	TLSCAFile     string // 自定义 CA 证书 PEM 文件路径；非空时替换系统根证书
 }
 
 // ResponseCookie is one cookie the response set.
@@ -125,6 +130,11 @@ type ConnectParams struct {
 	// Version 是 Socket.IO 协议版本："4"（默认，EIO4/Socket.IO v3+）| "3"
 	//（EIO3/Socket.IO v2），仅 socketio。
 	Version string
+	// TLS 选项：零值使用系统根证书、校验证书、ServerName 取目标主机；
+	// TCP 明文连接忽略这些选项。
+	TLSSkipVerify bool
+	TLSServerName string
+	TLSCAFile     string
 }
 
 // SendParams writes one message on an open connection.

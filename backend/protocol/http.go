@@ -48,6 +48,16 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 		return HTTPResponse{}, fmt.Errorf("HTTP/3 需要 https:// URL：QUIC 始终基于 TLS")
 	}
 
+	tlsOpts := tlsOptionsFrom(req.TLSSkipVerify, req.TLSServerName, req.TLSCAFile)
+	var tlsConfig *tls.Config
+	if tlsOpts.enabled() {
+		var err error
+		tlsConfig, err = tlsOpts.config()
+		if err != nil {
+			return HTTPResponse{}, err
+		}
+	}
+
 	body, contentType, sentBody, err := buildBody(req)
 	if err != nil {
 		return HTTPResponse{}, err
@@ -104,15 +114,15 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 	})
 	defer expire.Stop()
 
-	client := &http.Client{Transport: proxiedTransport()}
+	client := &http.Client{Transport: transportForOptions(tlsOpts, tlsConfig)}
 	var h3Established atomic.Bool
 	switch {
 	case h3 == "force":
-		client.Transport = h3Transport()
+		client.Transport = h3TransportFor(tlsOpts, tlsConfig)
 	case h3 == "auto":
 		// Each auto request gets its own transport: the established flag is
 		// per request, and a shared one would mix concurrent requests.
-		transport := newH3Transport(func() { h3Established.Store(true) })
+		transport := newH3Transport(func() { h3Established.Store(true) }, h3ClientConfig(tlsOpts, tlsConfig))
 		defer transport.CloseIdleConnections()
 		client.Transport = transport
 	case req.HTTP2 && target.Scheme == "http":
@@ -130,7 +140,7 @@ func Do(ctx context.Context, req HTTPRequest, emit Emit) (HTTPResponse, error) {
 				httpReq.Body = body
 			}
 		}
-		resp, err = (&http.Client{Transport: fallbackTransport(req, target)}).Do(httpReq)
+		resp, err = (&http.Client{Transport: fallbackTransport(req, target, tlsOpts, tlsConfig)}).Do(httpReq)
 	}
 	if err != nil {
 		return HTTPResponse{}, fmt.Errorf("request failed: %w", deadlineCause(err, timedOut.Load()))

@@ -56,6 +56,10 @@
     "saveAsTitle": "Save as a new .band file",
     "newWorkspace": "New",
     "newWorkspaceTitle": "New workspace",
+    "import": "Import",
+    "importTitle": "Import a tlsdump JSONL capture",
+    "importSummary": "Imported {{imported}}, skipped {{skipped}} lines ({{errors}} errors)",
+    "importErrorLine": "Line {{line}}: {{reason}}",
     "newRequest": "+ New Request",
     "empty": "Open a .band workspace, or click \"+ New Request\" to start",
     "deleteRequest": "Delete request",
@@ -375,6 +379,16 @@
     "addImportPath": "+ Add directory",
     "importPathPlaceholder": "/path/to/protos",
     "protoHint": "With proto files listed, descriptions come from them (the server need not be reachable); server reflection needs a reachable target."
+  },
+  "tls": {
+    "skipVerify": "Skip certificate verification",
+    "serverNameLabel": "ServerName",
+    "serverNamePlaceholder": "Empty uses the target host name",
+    "caFileLabel": "Custom CA certificate (PEM path)",
+    "caFilePlaceholder": "e.g. /path/to/ca/ca.crt",
+    "caFilePick": "Browse…",
+    "caFilePickFailed": "Picking the CA certificate failed: {{error}}",
+    "hint": "Applies to HTTP, SSE, WebSocket, Socket.IO and HTTP/3; leave empty to use the system roots. A CA path that cannot be read or parsed fails the request."
   },
   "composer": {
     "namePlaceholder": "Orchestration name (empty shows \"Untitled Composer\")",

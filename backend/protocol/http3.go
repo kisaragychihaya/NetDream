@@ -29,23 +29,58 @@ var (
 	h3Shared *http3.Transport
 )
 
-// h3Transport returns the one transport every "force" request sends through.
-// It pools QUIC connections itself and is safe for concurrent use.
+// h3Transport returns the one transport every "force" request sends through
+// when no TLS option is set. It pools QUIC connections itself and is safe for
+// concurrent use.
 func h3Transport() *http3.Transport {
 	h3Once.Do(func() {
-		h3Shared = newH3Transport(nil)
+		h3Shared = newH3Transport(nil, nil)
 	})
 	return h3Shared
+}
+
+var (
+	h3CustomMu  sync.Mutex
+	h3CustomMap = map[tlsOptions]*http3.Transport{}
+)
+
+// h3ClientConfig returns the config an HTTP/3 transport gets for these options.
+// A nil config keeps the default path (including the test hook); custom
+// options get their own clone so transports never share mutable TLS state.
+func h3ClientConfig(opts tlsOptions, cfg *tls.Config) *tls.Config {
+	if !opts.enabled() || cfg == nil {
+		return nil
+	}
+	return cfg.Clone()
+}
+
+// h3TransportFor is the HTTP/3 transport a "force" request uses: the shared
+// default one with no TLS options, else one cached per option combination so
+// custom roots or SNI never leak into other requests.
+func h3TransportFor(opts tlsOptions, cfg *tls.Config) *http3.Transport {
+	if !opts.enabled() {
+		return h3Transport()
+	}
+	h3CustomMu.Lock()
+	defer h3CustomMu.Unlock()
+	if transport, ok := h3CustomMap[opts]; ok {
+		return transport
+	}
+	transport := newH3Transport(nil, h3ClientConfig(opts, cfg))
+	h3CustomMap[opts] = transport
+	return transport
 }
 
 // newH3Transport builds a transport that speaks HTTP/3 over QUIC. onDial runs
 // once a QUIC connection is up: "auto" uses it to learn whether the request
 // ever left, since an error after that point is the request's own and must not
-// fall back.
-func newH3Transport(onDial func()) *http3.Transport {
-	tlsConfig := &tls.Config{}
-	if h3ExtraRoots != nil {
-		tlsConfig.RootCAs = h3ExtraRoots
+// fall back. A nil tlsConfig is the default path and picks up the test hook.
+func newH3Transport(onDial func(), tlsConfig *tls.Config) *http3.Transport {
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{}
+		if h3ExtraRoots != nil {
+			tlsConfig.RootCAs = h3ExtraRoots
+		}
 	}
 	return &http3.Transport{
 		TLSClientConfig: tlsConfig,
@@ -65,15 +100,15 @@ func newH3Transport(onDial func()) *http3.Transport {
 
 // fallbackTransport is what an "auto" request retries through once QUIC could
 // not connect: the test hook when one is set, else the transport the other
-// modes send through.
-func fallbackTransport(req HTTPRequest, target *url.URL) http.RoundTripper {
+// modes send through (with the request's own TLS options).
+func fallbackTransport(req HTTPRequest, target *url.URL, opts tlsOptions, cfg *tls.Config) http.RoundTripper {
 	if h3Fallback != nil {
 		return h3Fallback
 	}
 	if req.HTTP2 && target.Scheme == "http" {
 		return h2cTransport()
 	}
-	return proxiedTransport()
+	return transportForOptions(opts, cfg)
 }
 
 // h3Enabled maps req.HTTP3 to the mode a request runs in: "" when off, else

@@ -62,7 +62,10 @@ func (c *socketConn) dialSocketIO(ctx context.Context, params ConnectParams) (in
 	c.mu.Unlock()
 
 	// Socket.IO has no subprotocol of its own: sending one would be refused.
-	header, dialer := socketDialer(params)
+	header, dialer, err := socketDialer(params)
+	if err != nil {
+		return 0, err
+	}
 	header.Del("Sec-WebSocket-Protocol")
 	dialer.Subprotocols = nil
 	dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {

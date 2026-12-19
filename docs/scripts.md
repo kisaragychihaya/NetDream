@@ -170,6 +170,14 @@ ws.close();
 //          event, isAck, code, reason, protocol, at, headers: [{key,value}] }
 ```
 
+`open(target, options?)` 的 options 字段：`params`（查询参数对象）、`headers`
+（握手请求头对象）、`protocol`（WS 子协议）、`path` / `version`（Socket.IO 握手路径与
+协议版本），以及 TLS 选项 `tlsSkipVerify`（跳过证书校验）、`tlsServerName`
+（ServerName 覆盖）、`tlsCAFile`（自定义 CA 证书的 PEM 文件路径）。缺省、`null`、
+`undefined` 按零值处理（`tlsSkipVerify` 为 `false`，其余为空串）；TLS 选项作用于
+`wss://` 与 Socket.IO 的 `https://` 连接，TCP 明文连接忽略，CA 路径读不到或解析失败时
+连接会报错。
+
 句柄三种 kind 方法一致：`send(payload, {isBinary?, event?, ack?})`（event/ack 仅
 Socket.IO）、`receive(timeoutMs?)`、`poll()`、`close()`；另有只读 `id`/`kind`。
 连接归本次运行所有：脚本结束或点「终止」时全部自动关闭，阻塞中的 `receive` 会

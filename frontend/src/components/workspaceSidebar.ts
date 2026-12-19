@@ -2,6 +2,7 @@ import { onLangChange, t } from "../i18n";
 import {
   METHODS,
   emptyRow,
+  getImportSummary,
   getVars,
   getWorkspace,
   getWorkspaceGeneration,
@@ -34,6 +35,8 @@ export interface WorkspaceHandlers {
   renameWorkspace: (name: string) => void;
   /** 打开设置页（左下角齿轮）。 */
   openSettings: () => void;
+  /** 选一个 tlsdump JSONL 文件并并入当前工作区。 */
+  importJSONL: () => void;
 }
 
 const METHOD_CLASSES: Record<Method, string> = {
@@ -243,6 +246,7 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
       state.entries.map((entry) => [entry.id, entry.kind, entry.method]),
       // 树本身：文件夹的归属与顺序变了就要重画（名字不进来，行内改名不重画）。
       state.folders.map((folder) => [folder.id, folder.parentId, folder.requests]),
+      getImportSummary(),
     ]);
   };
 
@@ -553,12 +557,13 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
 
     const actions = document.createElement("div");
     actions.className = "ws-actions";
-    // 四个按钮挤在 240px 的侧栏里：文案一律两字，全名放 title。
+    // 五个按钮挤在 240px 的侧栏里：文案一律两字，全名放 title。
     for (const [labelKey, hintKey, run] of [
       ["sidebar.open", "sidebar.openTitle", handlers.open],
       ["sidebar.save", "sidebar.saveTitle", handlers.save],
       ["sidebar.saveAs", "sidebar.saveAsTitle", handlers.saveAs],
       ["sidebar.newWorkspace", "sidebar.newWorkspaceTitle", handlers.newWorkspace],
+      ["sidebar.import", "sidebar.importTitle", handlers.importJSONL],
     ] as const) {
       const button = document.createElement("button");
       button.type = "button";
@@ -624,6 +629,28 @@ export function mountWorkspaceSidebar(host: HTMLElement, handlers: WorkspaceHand
     menuRoot = create;
 
     panel.append(title, actions, create, varsSection());
+
+    const summary = getImportSummary();
+    if (summary !== null) {
+      const box = document.createElement("div");
+      box.className = "ws-notice";
+      const head = document.createElement("div");
+      head.textContent = t("sidebar.importSummary", {
+        imported: String(summary.imported),
+        skipped: String(summary.skipped),
+        errors: String(summary.errors.length),
+      });
+      box.append(head);
+      if (summary.errors.length > 0) {
+        const detail = document.createElement("div");
+        detail.className = "ws-notice-error";
+        detail.textContent = summary.errors
+          .map((item) => t("sidebar.importErrorLine", { line: String(item.line), reason: item.reason }))
+          .join("\n");
+        box.append(detail);
+      }
+      panel.append(box);
+    }
 
     if (state.entries.length === 0 && state.folders.length === 0) {
       const empty = document.createElement("p");

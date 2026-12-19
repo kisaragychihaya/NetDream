@@ -56,6 +56,10 @@
     "saveAsTitle": "新しい .band ファイルとして保存",
     "newWorkspace": "新規",
     "newWorkspaceTitle": "新しいワークスペース",
+    "import": "インポート",
+    "importTitle": "tlsdump の JSONL キャプチャをインポート",
+    "importSummary": "{{imported}} 件をインポート、{{skipped}} 行をスキップ（{{errors}} 行のエラー）",
+    "importErrorLine": "{{line}} 行目：{{reason}}",
     "newRequest": "＋ リクエストを作成",
     "empty": ".band ワークスペースを開くか、「＋ リクエストを作成」から始めます",
     "deleteRequest": "リクエストを削除",
@@ -375,6 +379,16 @@
     "addImportPath": "+ ディレクトリを追加",
     "importPathPlaceholder": "/path/to/protos",
     "protoHint": "proto ファイルがあればローカルの定義で解析します（サーバーに接続できる必要はありません）。サーバーリフレクションは対象に接続できる必要があります。"
+  },
+  "tls": {
+    "skipVerify": "証明書検証をスキップ",
+    "serverNameLabel": "ServerName",
+    "serverNamePlaceholder": "空なら対象のホスト名を使用",
+    "caFileLabel": "カスタム CA 証明書（PEM パス）",
+    "caFilePlaceholder": "例: /path/to/ca/ca.crt",
+    "caFilePick": "参照…",
+    "caFilePickFailed": "CA 証明書の選択に失敗しました：{{error}}",
+    "hint": "HTTP・SSE・WebSocket・Socket.IO・HTTP/3 に適用されます。空欄ならシステムのルート証明書を使用し、CA パスの読み込み・解析に失敗した場合はエラーになります。"
   },
   "composer": {
     "namePlaceholder": "オーケストレーション名（空欄なら「無題の Composer」）",

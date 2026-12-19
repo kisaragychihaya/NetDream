@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/gorilla/websocket"
 )
 
@@ -597,5 +598,65 @@ func TestComposerSocketImmediateCloseAndReuseID(t *testing.T) {
 		if res.Reason != "" {
 			t.Fatalf("round %d result = %#v, want clean exit", round, res)
 		}
+	}
+}
+
+// Composer 后台连接的 TLS 选项：脚本 options 里的字段读进选项并透传到 protocol
+// 的连接参数；缺省、null、undefined 都落回零值。
+func TestComposerSocketTLSOptions(t *testing.T) {
+	vm := goja.New()
+	host := &composerHost{vm: vm}
+
+	value, err := vm.RunString(`({
+		tlsSkipVerify: true,
+		tlsServerName: "mitm.test",
+		tlsCAFile: "/tmp/ca/ca.crt",
+	})`)
+	if err != nil {
+		t.Fatalf("building the options object: %v", err)
+	}
+	opts, err := host.socketOptionsOf(composerKindWS, value)
+	if err != nil {
+		t.Fatalf("socketOptionsOf: %v", err)
+	}
+	params := composerSocketConnectParams(composerKindWS, "ws-1", "wss://127.0.0.1:8080/ws", opts)
+	if !params.TLSSkipVerify || params.TLSServerName != "mitm.test" || params.TLSCAFile != "/tmp/ca/ca.crt" {
+		t.Fatalf("connect params TLS = %+v, want the script's options", params)
+	}
+
+	// Socket.IO 走同一套 options 读取与透传。
+	sioParams := composerSocketConnectParams(composerKindSocketIO, "sio-1", "https://127.0.0.1:8080", opts)
+	if !sioParams.TLSSkipVerify || sioParams.TLSServerName != "mitm.test" || sioParams.TLSCAFile != "/tmp/ca/ca.crt" {
+		t.Fatalf("socketio connect params TLS = %+v, want the script's options", sioParams)
+	}
+
+	for _, expr := range []string{
+		"undefined",
+		"null",
+		"({})",
+		`({tlsSkipVerify: false, tlsServerName: null, tlsCAFile: undefined})`,
+	} {
+		value, err := vm.RunString(expr)
+		if err != nil {
+			t.Fatalf("building options %s: %v", expr, err)
+		}
+		opts, err := host.socketOptionsOf(composerKindSocketIO, value)
+		if err != nil {
+			t.Fatalf("socketOptionsOf(%s): %v", expr, err)
+		}
+		params := composerSocketConnectParams(composerKindSocketIO, "sio-2", "https://127.0.0.1:8080", opts)
+		if params.TLSSkipVerify || params.TLSServerName != "" || params.TLSCAFile != "" {
+			t.Fatalf("options %s produced TLS %+v, want zero values", expr, params)
+		}
+	}
+
+	// open(target) 不带第二个参数时同样是零值。
+	opts, err = host.socketOptionsOf(composerKindWS, nil)
+	if err != nil {
+		t.Fatalf("socketOptionsOf(nil): %v", err)
+	}
+	params = composerSocketConnectParams(composerKindWS, "ws-2", "ws://127.0.0.1:8080/ws", opts)
+	if params.TLSSkipVerify || params.TLSServerName != "" || params.TLSCAFile != "" {
+		t.Fatalf("absent options produced TLS %+v, want zero values", params)
 	}
 }
