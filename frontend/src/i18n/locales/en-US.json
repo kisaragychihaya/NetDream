@@ -46,7 +46,7 @@
     "untitledMarkdown": "Untitled Document",
     "untitledComposer": "Untitled Composer",
     "addVar": "+ Add variable",
-    "varsHint": "{{变量名}} is replaced with these values before sending; scripts can read and write them through nd.vars.",
+    "varsHint": "{{variable}} is replaced with these values before sending and in Markdown preview; scripts can read and write them through nd.vars.",
     "vars": "Variables",
     "open": "Open",
     "openTitle": "Open a .band workspace",
@@ -465,10 +465,22 @@
     "exampleSeparator": "// ---- Example: {{name}} ----"
   },
   "markdown": {
-    "placeholder": "Enter Markdown content; the toolbar can switch edit modes...",
+    "placeholder": "Enter Markdown content; supports {{variable}} (expanded in split/preview)...",
     "namePlaceholder": "Document name (empty shows \"Untitled Document\")",
     "saveTitle": "Save this document into the workspace on the left (does not write the .band file)",
-    "saved": "Saved to workspace"
+    "saved": "Saved to workspace",
+    "modeEdit": "Edit",
+    "modeSplit": "Split",
+    "modePreview": "Preview",
+    "insertVar": "Insert variable",
+    "insertVarTitle": "Insert a workspace variable {{name}} at the cursor",
+    "noVars": "No variables in this workspace yet",
+    "copyResult": "Copy result",
+    "copyResultTitle": "Copy the final Markdown with variables expanded",
+    "varsResolved": "{{resolved}} variable(s) resolved",
+    "varsPartial": "Vars {{resolved}}/{{total}} ({{missing}} undefined)",
+    "varsMissingTitle": "Undefined variables: {{names}}",
+    "previewEmpty": "Nothing to preview"
   },
   "dialog": {
     "unsavedTitle": "Workspace has unsaved changes",

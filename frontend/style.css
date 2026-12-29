@@ -2238,20 +2238,212 @@ button:disabled {
 /* ---- Markdown 文档编辑器 ---- */
 
 /* Markdown 视图独占主区：撑满 #req-panel（其余视图 natural-height + 面板滚动，
-   这里高度算死，滚动交给 Vditor 内部，免得出现面板和编辑区双滚动条）。 */
+   这里高度算死，滚动交给 Vditor 或预览区内部，免得出现面板和编辑区双滚动条）。 */
 .req-view[data-view="markdown"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   height: 100%;
   min-height: 0;
 }
 
+.req-view[data-view="markdown"][hidden] {
+  display: none;
+}
+
+.md-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.md-toolbar .spacer {
+  flex: 1;
+}
+
+.md-var-picker {
+  position: relative;
+  flex: none;
+}
+
+.md-var-picker[hidden] {
+  display: none;
+}
+
+.md-var-btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.md-var-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.md-var-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 240px;
+  max-width: 380px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 10px 26px color-mix(in srgb, #000 16%, transparent);
+}
+
+.md-var-menu[hidden] {
+  display: none;
+}
+
+.md-var-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.md-var-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.md-var-item-name {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.md-var-item-val {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-var-empty {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.md-var-status {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.md-var-status[hidden] {
+  display: none;
+}
+
+.md-var-status.has-missing {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.md-stage {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 240px;
+}
+
 .md-editor {
+  flex: 1;
+  min-width: 0;
   height: 100%;
   min-height: 240px;
+}
+
+.md-editor[hidden] {
+  display: none;
 }
 
 .md-editor .vditor {
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.md-preview {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 240px;
+  overflow: auto;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+}
+
+.md-preview[hidden] {
+  display: none;
+}
+
+.md-preview-body.vditor-reset {
+  max-width: none;
+  color: var(--fg);
+  background: transparent;
+}
+
+.md-preview-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.md-hint-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 160px;
+  max-width: 320px;
+}
+
+.md-hint-name {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.md-hint-val {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- 控制台（脚本日志） ---- */

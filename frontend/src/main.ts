@@ -81,6 +81,7 @@ import {
   setWorkspacePath,
   snapshotCurrent,
   subscribe,
+  subscribeVars,
   updateRequest,
   updateResponse,
   upsertEntry,
@@ -885,6 +886,7 @@ const markdownEditor = mountMarkdownEditor(
     });
   },
   subscribe,
+  { get: getVars, subscribe: subscribeVars },
 );
 
 // Composer 编排：整页一个脚本编辑器（kind="composer" 时主区只显示它），
@@ -947,8 +949,8 @@ function applyKindLayout(kind: RequestKind): void {
     // overflow: auto 沿内边距裁掉；文档模式编辑器高度算死、滚动在编辑器内部，
     // 面板不需要滚动条，放开裁剪让气泡完整飘到顶栏上方。
     reqPanel.style.overflow = "visible";
-    markdownEditor.ensure();
     for (const [key, view] of views) view.hidden = key !== "markdown";
+    markdownEditor.ensure();
     return;
   }
   if (reqPanel.style.overflow !== "") reqPanel.style.overflow = "";

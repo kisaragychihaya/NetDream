@@ -46,7 +46,7 @@
     "untitledMarkdown": "無題のドキュメント",
     "untitledComposer": "無題の Composer",
     "addVar": "+ 変数を追加",
-    "varsHint": "{{变量名}} は送信前にここの値へ置き換えられます。スクリプトからは nd.vars で読み書きできます。",
+    "varsHint": "{{変数名}} は送信前と Markdown プレビューでここの値へ置き換えられます。スクリプトからは nd.vars で読み書きできます。",
     "vars": "変数",
     "open": "開く",
     "openTitle": ".band ワークスペースを開く",
@@ -465,10 +465,22 @@
     "exampleSeparator": "// ---- サンプル: {{name}} ----"
   },
   "markdown": {
-    "placeholder": "Markdown を入力（ツールバーで編集モードを切り替えられます）…",
+    "placeholder": "Markdown を入力（{{変数名}} 対応・分割/プレビューで展開）…",
     "namePlaceholder": "ドキュメント名（空欄は「無題のドキュメント」）",
     "saveTitle": "このドキュメントを左のワークスペースに保存（.band ファイルには書き込みません）",
-    "saved": "ワークスペースに保存済み"
+    "saved": "ワークスペースに保存済み",
+    "modeEdit": "編集",
+    "modeSplit": "分割",
+    "modePreview": "プレビュー",
+    "insertVar": "変数を挿入",
+    "insertVarTitle": "カーソル位置にワークスペース変数 {{変数名}} を挿入",
+    "noVars": "このワークスペースにはまだ変数がありません",
+    "copyResult": "結果をコピー",
+    "copyResultTitle": "変数を展開した最終 Markdown をコピー",
+    "varsResolved": "{{resolved}} 個の変数を展開済み",
+    "varsPartial": "変数 {{resolved}}/{{total}}（{{missing}} 個未定義）",
+    "varsMissingTitle": "未定義の変数：{{names}}",
+    "previewEmpty": "プレビューする内容がありません"
   },
   "dialog": {
     "unsavedTitle": "ワークスペースに未保存の変更があります",

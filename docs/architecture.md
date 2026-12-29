@@ -47,6 +47,7 @@ frontend/
     monacoSetup.ts     # Monaco 按需装配：loadMonaco() 动态加载裁剪后的编辑器 + worker 注册 + nd API 补全库（extraLib）
     monacoContributions.ts # Monaco 保留的 contribution 清单（副作用导入，见「脚本编辑器」）
     state.ts           # 请求/响应/工作区/变量状态（纯内存，不落 localStorage）+ SSE 事件合帧与保留上限 + 事件
+    vars.ts            # 前端 {{var}} 展开与引用分析纯函数（语义与 backend/script.go 的 expandVars 一致）
     socket.ts          # SocketSession（连接状态/日志）+ connect/send/disconnect 动作
     grpc.ts            # GrpcSession（调用状态/日志/元数据/trailer）+ grpcCall/sendGrpcMessage/closeGrpcSend/disconnectGrpc + 方法表
     composer.ts        # ComposerSession（运行状态/控制台行/汇总）+ runComposer/stopComposer（事件→日志映射、变量写回、执行隔离）
@@ -1392,6 +1393,15 @@ export function runAssertions(rules: AssertionRule[], res: APIResponse): Asserti
 - 内容双向绑定走 get/set/subscribe 约定（同 scriptEditor）；外部载入整篇替换并
   `clearStack()`；Vditor 的 localStorage 缓存关闭（cache.enable=false），
   持久化归 state.ts 的编辑器快照（300ms 防抖）。
+- **变量系统支持**（`src/vars.ts`）：源文档始终保留 `{{var}}` 模板不覆盖；顶栏提供
+  「编辑 / 分屏 / 预览」视图切换、「插入变量」下拉菜单（含当前值预览，无变量有空态）、
+  引用状态徽标（已解析数量 / 未定义数量与名称悬浮提示）及「复制结果」（复制展开后的
+  最终 Markdown）。Vditor 内置 `{{` 输入提示（对名称和值做 HTML 转义）并包装
+  `lute.Md2HTML`，使自带的 `sv` 分屏与预览也展开变量。工作区变量变更、主题切换、
+  语言切换均实时联动更新预览（文档隐藏时标记 dirty，切回后按需重渲染）。
+  预览区（`Vditor.preview`）每次渲染创建全新容器并配合递增 token 防止竞态与监听器泄漏；
+  所有 `<a>` 点击均被拦截（防止 webview 整页跳转）：页内 `#anchor` 平滑定位，
+  仅 `http://`/`https://` 交由 `AppService.openURL` 在系统浏览器打开，其余协议忽略。
 
 ### 多语言（src/i18n/）
 

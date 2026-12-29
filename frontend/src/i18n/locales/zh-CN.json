@@ -46,7 +46,7 @@
     "untitledMarkdown": "未命名文档",
     "untitledComposer": "未命名 Composer",
     "addVar": "+ 添加变量",
-    "varsHint": "{{变量名}} 在发送前替换为这里的值，脚本可用 nd.vars 读写。",
+    "varsHint": "{{变量名}} 在发送前及 Markdown 预览中替换为这里的值，脚本可用 nd.vars 读写。",
     "vars": "变量",
     "open": "打开",
     "openTitle": "打开 .band 工作区",
@@ -465,10 +465,22 @@
     "exampleSeparator": "// ---- 范例：{{name}} ----"
   },
   "markdown": {
-    "placeholder": "输入 Markdown 内容，工具栏可切换编辑模式…",
+    "placeholder": "输入 Markdown 内容，支持 {{变量名}}（分屏/预览自动展开），工具栏可切换编辑模式…",
     "namePlaceholder": "文档名称（留空显示「未命名文档」）",
     "saveTitle": "把当前文档存入左侧工作区（不写入 .band 文件）",
-    "saved": "已存入工作区"
+    "saved": "已存入工作区",
+    "modeEdit": "编辑",
+    "modeSplit": "分屏",
+    "modePreview": "预览",
+    "insertVar": "插入变量",
+    "insertVarTitle": "在光标处插入工作区变量 {{变量名}}",
+    "noVars": "当前工作区还没有变量",
+    "copyResult": "复制结果",
+    "copyResultTitle": "复制展开变量后的最终 Markdown",
+    "varsResolved": "已解析 {{resolved}} 个变量",
+    "varsPartial": "变量 {{resolved}}/{{total}}（{{missing}} 个未定义）",
+    "varsMissingTitle": "未定义的变量：{{names}}",
+    "previewEmpty": "暂无内容可预览"
   },
   "dialog": {
     "unsavedTitle": "工作区有未保存的更改",
